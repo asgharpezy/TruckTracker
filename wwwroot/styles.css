@@ -1,6 +1,10 @@
 :root { font: 15px/1.45 system-ui, sans-serif; background: #eef2f9; color: #152742; }
 * { box-sizing: border-box; }
 body { margin: 0; text-transform: uppercase; }
+.startup { max-width: 360px; margin: 56px auto; padding: 0 24px; }
+.startup-track { height: 6px; margin: 12px 0 6px; overflow: hidden; border-radius: 4px; background: #cbd6e5; }
+.startup-track div { width: var(--blazor-load-percentage, 0%); height: 100%; background: #365784; }
+.startup-percent::after { content: var(--blazor-load-percentage-text, "0%"); }
 header { background: #182b4d; color: white; padding: 12px 24px; font-size: 1.25rem; }
 .shell { display: grid; grid-template-columns: 160px minmax(0, 1fr); min-height: calc(100dvh - 51px); }
 nav { background: #203457; display: flex; flex-direction: column; gap: 8px; padding: 16px; }

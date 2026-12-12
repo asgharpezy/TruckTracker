@@ -11,9 +11,62 @@
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-    <div id="app">Loading TruckTracker…</div>
+    <div id="app">
+        <div class="startup" role="status">
+            <strong>Loading TruckTracker…</strong>
+            <div class="startup-track" aria-hidden="true"><div></div></div>
+            <span class="startup-percent" aria-hidden="true"></span>
+        </div>
+    </div>
     <script src="truck-files.js"></script>
-    <script src="_framework/blazor.webassembly#[.{fingerprint}].js"></script>
-    <script>if ('serviceWorker' in navigator) navigator.serviceWorker.register('service-worker.js');</script>
+    <script src="_framework/blazor.webassembly#[.{fingerprint}].js" autostart="false"></script>
+    <script>
+        const app = document.getElementById("app");
+        const useCompression = location.hostname.endsWith(".github.io") && "DecompressionStream" in window;
+
+        async function loadCompressedResource(uri, integrity) {
+            try {
+                const response = await fetch(uri + ".gz", { signal: AbortSignal.timeout(25000) });
+                if (!response.ok) throw new Error("Compressed resource unavailable");
+                const stream = response.body.pipeThrough(new DecompressionStream("gzip"));
+                const bytes = await new Response(stream).arrayBuffer();
+                const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+                if (integrity !== "sha256-" + btoa(String.fromCharCode(...digest))) {
+                    throw new Error("Compressed resource integrity check failed");
+                }
+                const contentType = uri.endsWith(".wasm") ? "application/wasm" : "application/octet-stream";
+                return new Response(bytes, { headers: { "Content-Type": contentType } });
+            } catch {
+                return fetch(uri, { integrity, signal: AbortSignal.timeout(45000) });
+            }
+        }
+
+        async function startTruckTracker() {
+            try {
+                await Blazor.start({
+                    loadBootResource(type, name, defaultUri, integrity) {
+                        if (useCompression && integrity?.startsWith("sha256-") && /\.(wasm|dat)$/.test(defaultUri)) {
+                            return loadCompressedResource(defaultUri, integrity);
+                        }
+                        return null;
+                    }
+                });
+            } catch (error) {
+                console.error(error);
+                const retry = document.createElement("a");
+                retry.href = location.href;
+                retry.textContent = "Retry";
+                app.replaceChildren(document.createTextNode("TruckTracker could not load. "), retry);
+                app.className = "startup";
+                app.setAttribute("role", "alert");
+                return;
+            }
+            if ("serviceWorker" in navigator) {
+                navigator.serviceWorker.register("service-worker.js").catch(console.warn);
+            }
+        }
+
+        startTruckTracker();
+    </script>
 </body>
 </html>
