@@ -1,0 +1,71 @@
+name: Build and deploy TruckTracker
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet publish TruckTracker.csproj -c Release -o artifacts/pages
+      - name: Configure Pages build
+        if: github.event_name == 'workflow_dispatch' && github.ref_name == 'main'
+        env:
+          SUPABASE_URL: ${{ vars.TRUCKTRACKER_SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ vars.TRUCKTRACKER_SUPABASE_PUBLISHABLE_KEY }}
+          REPO_NAME: ${{ github.event.repository.name }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          root = Path("artifacts/pages/wwwroot")
+          url, key = (os.environ[name] for name in ("SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY"))
+          if not url.startswith("https://") or not key.startswith("sb_publishable_"):
+              raise SystemExit("Set the Supabase HTTPS URL and sb_publishable_ key as repository variables.")
+          (root / "appsettings.json").write_text(json.dumps({"Supabase": {"Url": url, "PublishableKey": key}}))
+          index = root / "index.html"
+          index.write_text(index.read_text().replace('<base href="/">', f'<base href="/{os.environ["REPO_NAME"]}/">'))
+          # Publish changed files with matching service-worker integrity hashes.
+          import base64, hashlib, re
+          manifest = root / "service-worker-assets.js"
+          path = manifest.read_text()
+          data = json.loads(re.search(r"\{.*\}", path, re.S).group(0))
+          for entry in data["assets"]:
+              if entry["url"] in {"index.html", "appsettings.json"}:
+                  digest = hashlib.sha256((root / entry["url"]).read_bytes()).digest()
+                  entry["hash"] = "sha256-" + base64.b64encode(digest).decode()
+          data["version"] = hashlib.sha256(json.dumps(data["assets"]).encode()).hexdigest()[:20]
+          manifest.write_text("self.assetsManifest = " + json.dumps(data) + ";\n")
+          (root / ".nojekyll").touch()
+          PY
+      - uses: actions/upload-pages-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && github.ref_name == 'main'
+        with:
+          path: artifacts/pages/wwwroot
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: trucktracker-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: pages

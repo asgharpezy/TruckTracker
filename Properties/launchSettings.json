@@ -1,0 +1,12 @@
+{
+    "profiles": {
+        "TruckTracker": {
+            "commandName": "Project",
+            "applicationUrl": "http://localhost:5127",
+            "inspectUri": "{wsProtocol}://{url.hostname}:{url.port}/_framework/debug/ws-proxy?browser={browserInspectUri}",
+            "environmentVariables": {
+                "ASPNETCORE_ENVIRONMENT": "Development"
+            }
+        }
+    }
+}

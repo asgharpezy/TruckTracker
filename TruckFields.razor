@@ -1,0 +1,29 @@
+@foreach (var field in Truck.VisibleFields)
+{
+    <label>
+        @Truck.Labels[field]
+        @if (field == Truck.Labels.Length - 1)
+        {
+            var recognized = Truck.VehicleTypes.Contains(Values[field]);
+            <select required @bind:get="@(recognized ? Values[field] : "")" @bind:set="value => Values[field] = value ?? string.Empty">
+                <option value="">Select vehicle type</option>
+                @foreach (var vehicleType in Truck.VehicleTypes)
+                {
+                    <option value="@vehicleType">@vehicleType</option>
+                }
+            </select>
+            @if (!recognized && !string.IsNullOrWhiteSpace(Values[field]))
+            {
+                <small>Original value: @Values[field]</small>
+            }
+        }
+        else
+        {
+            <input type="@(field is 2 or 4 ? "tel" : "text")" required maxlength="160" @bind="Values[field]" @bind:event="oninput">
+        }
+    </label>
+}
+
+@code {
+    [Parameter, EditorRequired] public string[] Values { get; set; } = [];
+}

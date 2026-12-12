@@ -1,0 +1,22 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Run TruckTracker",
+            "type": "coreclr",
+            "request": "launch",
+            "preLaunchTask": "build",
+            "program": "dotnet",
+            "args": ["run", "--no-build", "--project", "./TruckTracker.csproj"],
+            "cwd": "${workspaceFolder}",
+            "console": "internalConsole",
+            "launchBrowser": {
+                "enabled": true,
+                "linux": {
+                    "command": "/usr/bin/flatpak",
+                    "args": "run com.google.Chrome ${auto-detect-url}"
+                }
+            }
+        }
+    ]
+}

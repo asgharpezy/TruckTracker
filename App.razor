@@ -1,0 +1,257 @@
+@inject TruckStore Store
+@inject IJSRuntime JS
+
+<header><strong>TruckTracker</strong></header>
+@if (!Store.SignedIn)
+{
+    <main class="login">
+        <h1>Sign in</h1>
+        @if (!Store.Configured)
+        {
+            <p role="status">Configure the TruckTracker Supabase project to sign in.</p>
+        }
+        <form @onsubmit="SignIn" @onsubmit:preventDefault>
+            <label>Username<input required autocomplete="username" @bind="username"></label>
+            <label>Password<input required type="password" autocomplete="current-password" @bind="password"></label>
+            <button class="primary" disabled="@(busy || !Store.Configured)">Sign in</button>
+        </form>
+        @Status()
+    </main>
+}
+else
+{
+    <div class="shell">
+        <nav aria-label="Main">
+            <button aria-current="@(!import ? "page" : null)" disabled="@busy" @onclick="() => Navigate(false)">Trucks</button>
+            <button aria-current="@(import ? "page" : null)" disabled="@busy" @onclick="() => Navigate(true)">Import</button>
+            <button disabled="@busy" @onclick="SignOut">Sign out</button>
+        </nav>
+        <main>
+            @if (!import)
+            {
+                <div class="toolbar">
+                    <h1>Truck register</h1>
+                    <div class="actions">
+                        <button class="primary" disabled="@(busy || adding || editingId.HasValue)" @onclick="() => adding = true">Add truck details</button>
+                        <button disabled="@(busy || !Filtered.Any())" @onclick="Export">Export Excel</button>
+                    </div>
+                </div>
+                @if (adding || editingId.HasValue)
+                {
+                    <form class="panel" @onsubmit="SaveDraft" @onsubmit:preventDefault>
+                        <h2>@(editingId.HasValue ? "Edit truck" : "New truck")</h2>
+                        <div class="fields"><TruckFields Values="draft" /></div>
+                        <div class="actions">
+                            <button class="primary" disabled="@busy">@(editingId.HasValue ? "Save changes" : "Save truck")</button>
+                            <button type="button" disabled="@busy" @onclick="CloseDraft">Cancel</button>
+                        </div>
+                    </form>
+                }
+                <div class="table-scroll">
+                    <table>
+                        <thead>
+                            <tr>
+                                @foreach (var field in Truck.VisibleFields) { <th scope="col">@Truck.Labels[field]</th> }
+                                <th scope="col">Actions</th>
+                            </tr>
+                            <tr>
+                                @foreach (var field in Truck.VisibleFields)
+                                {
+                                    <td><input aria-label="@($"Filter {Truck.Labels[field]}")" placeholder="Filter" @bind="filters[field]" @bind:event="oninput"></td>
+                                }
+                                <td></td>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var truck in Filtered)
+                            {
+                                var values = truck.Values;
+                                <tr @key="truck.Id">
+                                    @foreach (var field in Truck.VisibleFields) { <td>@values[field]</td> }
+                                    <td><button type="button" aria-label="@($"Edit truck {truck.TruckNumber}")"
+                                                disabled="@(busy || adding || editingId.HasValue)" @onclick="() => Edit(truck)">Edit</button></td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <div class="toolbar footer">
+                    <span aria-live="polite">@Filtered.Count() truck(s)</span>
+                    <button @onclick="ClearFilters">Clear filters</button>
+                    <button disabled="@busy" @onclick="() => Run(Load)">Reload</button>
+                </div>
+            }
+            else
+            {
+                <h1>Import truck details</h1>
+                <div class="panel">
+                    <label for="truck-file">Choose an Excel file or a clear image of a truck list</label>
+                    <input type="file" id="truck-file" accept=".xlsx,.xls,image/*" disabled="@busy" @ref="fileInput">
+                    <div class="actions">
+                        <button class="primary" disabled="@busy" @onclick="() => Extract(fileInput)">Read file</button>
+                        <label class="camera-picker">
+                            Take photo
+                            <input type="file" accept="image/*" capture="environment" disabled="@busy" @ref="cameraInput"
+                                   @onchange="() => Extract(cameraInput, resetInput: true)">
+                        </label>
+                    </div>
+                    <p>For Excel, use the register headers on the first row. For images, use a clear table or labeled fields.</p>
+                </div>
+                @if (review.Count > 0)
+                {
+                    <form @onsubmit="SaveImport" @onsubmit:preventDefault>
+                        <h2>Review extracted trucks</h2>
+                        @for (var i = 0; i < review.Count; i++)
+                        {
+                            var row = review[i];
+                            <fieldset class="panel">
+                                <legend>Row @(i + 1)</legend>
+                                <div class="fields"><TruckFields Values="row" /></div>
+                            </fieldset>
+                        }
+                        <button class="primary" disabled="@busy">Confirm and add trucks</button>
+                    </form>
+                }
+            }
+            @Status()
+        </main>
+    </div>
+}
+@code {
+    private string username = "", password = "", message = "";
+    private bool import, adding, busy, error;
+    private Guid? editingId;
+    private ElementReference fileInput, cameraInput;
+    private string[] draft = EmptyFields();
+    private readonly string[] filters = EmptyFields();
+    private List<Truck> trucks = [];
+    private List<string[]> review = [];
+    private static string[] EmptyFields() => ["", "", "", "", "", ""];
+    private IEnumerable<Truck> Filtered => trucks.Where(truck =>
+    {
+        var values = truck.Values;
+        return Truck.VisibleFields.All(index => Truck.Key(values[index]).Contains(Truck.Key(filters[index])));
+    });
+
+    private RenderFragment Status() => @<p class="status" role="@(error ? "alert" : "status")">@(busy ? "Working…" : message)</p>;
+    private void Navigate(bool showImport) { import = showImport; message = ""; }
+    private void CloseDraft() { adding = false; editingId = null; draft = EmptyFields(); message = ""; }
+    private void Edit(Truck truck)
+    {
+        editingId = truck.Id;
+        draft = truck.Values;
+        NormalizeVehicleType(draft);
+        message = "";
+    }
+    private void ClearFilters() => Array.Fill(filters, "");
+    private void SignOut()
+    {
+        Store.SignOut();
+        trucks.Clear();
+        review.Clear();
+        ClearFilters();
+        CloseDraft();
+        import = false;
+    }
+
+    private async Task Run(Func<Task> action)
+    {
+        if (busy) return;
+        busy = true;
+        error = false;
+        message = "";
+        try { await action(); }
+        catch (Exception exception)
+        {
+            error = true;
+            message = exception.Message;
+        }
+        finally { busy = false; }
+    }
+
+    private Task SignIn() => Run(async () =>
+    {
+        try { await Store.SignIn(username, password); }
+        finally { password = ""; }
+        await Load();
+    });
+
+    private async Task Load() => trucks = await Store.Read();
+    private Task SaveDraft() => Run(async () =>
+    {
+        if (editingId is Guid id)
+        {
+            var index = trucks.FindIndex(truck => truck.Id == id);
+            if (index < 0) throw new InvalidOperationException("This truck is no longer in the register.");
+            var record = Validate([draft], id).Single();
+            trucks[index] = await Store.Update(id, record);
+            CloseDraft();
+            ClearFilters();
+            message = "Truck updated.";
+            return;
+        }
+
+        await Save([draft]);
+        CloseDraft();
+        message = "Truck added.";
+    });
+
+    private Task SaveImport() => Run(async () =>
+    {
+        var count = review.Count;
+        await Save(review);
+        review.Clear();
+        Navigate(false);
+        message = $"Added {count} truck(s).";
+    });
+
+    private async Task Save(IEnumerable<string[]> rows)
+    {
+        trucks.AddRange(await Store.Save(Validate(rows)));
+        ClearFilters();
+    }
+
+    private List<Truck> Validate(IEnumerable<string[]> rows, Guid? editing = null)
+    {
+        var used = trucks.Where(truck => truck.Id != editing).Select(truck => Truck.Key(truck.TruckNumber)).ToHashSet();
+        var pending = new List<Truck>();
+        foreach (var row in rows)
+        {
+            var record = Truck.From(row);
+            var keys = record.Values.Select(Truck.Key).ToArray();
+            var rowNumber = pending.Count + 1;
+            foreach (var i in Truck.VisibleFields)
+            {
+                if (keys[i].Length == 0) throw new InvalidOperationException($"Row {rowNumber}: Enter {Truck.Labels[i].ToLowerInvariant()}.");
+                var previous = Array.IndexOf(keys, keys[i]);
+                if (previous < i) throw new InvalidOperationException($"Row {rowNumber}: {Truck.Labels[previous]} and {Truck.Labels[i]} must differ.");
+            }
+            if (!Truck.VehicleTypes.Contains(record.VehicleType))
+                throw new InvalidOperationException($"Row {rowNumber}: Select a vehicle type from the list.");
+            if (!used.Add(keys[0])) throw new InvalidOperationException($"Row {rowNumber}: Truck {record.TruckNumber} is already listed.");
+            pending.Add(record);
+        }
+        return pending;
+    }
+    private Task Extract(ElementReference input, bool resetInput = false) => Run(async () =>
+    {
+        review.Clear();
+        review = await JS.InvokeAsync<List<string[]>>("truckFiles.read", input, Truck.Labels, resetInput);
+        foreach (var row in review) NormalizeVehicleType(row);
+    });
+    private static void NormalizeVehicleType(string[] row)
+    {
+        var key = Truck.Key(row[^1]);
+        row[^1] = Truck.VehicleTypes.FirstOrDefault(type => Truck.Key(type) == key) ?? row[^1];
+    }
+    private Task Export() => Run(async () =>
+    {
+        var labels = Truck.VisibleFields.Select(field => Truck.Labels[field].ToUpperInvariant()).ToArray();
+        var rows = Filtered.Select(truck =>
+        {
+            var values = truck.Values;
+            return Truck.VisibleFields.Select(field => values[field].ToUpperInvariant()).ToArray();
+        }).ToArray();
+        await JS.InvokeVoidAsync("truckFiles.export", labels, rows);
+    });
+}

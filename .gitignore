@@ -1,0 +1,4 @@
+bin/
+obj/
+artifacts/
+wwwroot/appsettings.Development.json
