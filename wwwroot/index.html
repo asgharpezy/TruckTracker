@@ -46,7 +46,9 @@
             try {
                 await Blazor.start({
                     loadBootResource(type, name, defaultUri, integrity) {
-                        if (type === "dotnetjs" && dotnetRuntime) return new URL(dotnetRuntime, document.baseURI).href;
+                        if (type === "dotnetjs" && name === "dotnet.js" && dotnetRuntime) {
+                            return new URL(dotnetRuntime, document.baseURI).href;
+                        }
                         if (useCompression && integrity?.startsWith("sha256-") && /\.(wasm|dat)$/.test(defaultUri)) {
                             return loadCompressedResource(defaultUri, integrity);
                         }
