@@ -27,7 +27,7 @@
 
         async function loadCompressedResource(uri, integrity) {
             try {
-                const response = await fetch(uri + ".gz", { signal: AbortSignal.timeout(25000) });
+                const response = await fetch(uri + ".gz");
                 if (!response.ok) throw new Error("Compressed resource unavailable");
                 const stream = response.body.pipeThrough(new DecompressionStream("gzip"));
                 const bytes = await new Response(stream).arrayBuffer();
@@ -38,7 +38,7 @@
                 const contentType = uri.endsWith(".wasm") ? "application/wasm" : "application/octet-stream";
                 return new Response(bytes, { headers: { "Content-Type": contentType } });
             } catch {
-                return fetch(uri, { integrity, signal: AbortSignal.timeout(45000) });
+                return fetch(uri, { integrity });
             }
         }
 
