@@ -19,9 +19,10 @@
         </div>
     </div>
     <script src="truck-files.js"></script>
-    <script src="_framework/blazor.webassembly#[.{fingerprint}].js" autostart="false"></script>
+    <script id="blazor-startup" src="_framework/blazor.webassembly#[.{fingerprint}].js" autostart="false"></script>
     <script>
         const app = document.getElementById("app");
+        const dotnetRuntime = document.getElementById("blazor-startup").dataset.runtime;
         const useCompression = location.hostname.endsWith(".github.io") && "DecompressionStream" in window;
 
         async function loadCompressedResource(uri, integrity) {
@@ -45,6 +46,7 @@
             try {
                 await Blazor.start({
                     loadBootResource(type, name, defaultUri, integrity) {
+                        if (type === "dotnetjs" && dotnetRuntime) return new URL(dotnetRuntime, document.baseURI).href;
                         if (useCompression && integrity?.startsWith("sha256-") && /\.(wasm|dat)$/.test(defaultUri)) {
                             return loadCompressedResource(defaultUri, integrity);
                         }

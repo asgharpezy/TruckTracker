@@ -25,7 +25,7 @@ jobs:
           REPO_NAME: ${{ github.event.repository.name }}
         run: |
           python3 - <<'PY'
-          import json, os
+          import base64, hashlib, json, os, re
           from pathlib import Path
 
           root = Path("artifacts/pages/wwwroot")
@@ -34,9 +34,14 @@ jobs:
               raise SystemExit("Set the Supabase HTTPS URL and sb_publishable_ key as repository variables.")
           (root / "appsettings.json").write_text(json.dumps({"Supabase": {"Url": url, "PublishableKey": key}}))
           index = root / "index.html"
-          index.write_text(index.read_text().replace('<base href="/">', f'<base href="/{os.environ["REPO_NAME"]}/">'))
+          candidates = [path for path in (root / "_framework").glob("dotnet.*.js")
+                        if re.fullmatch(r"dotnet\.[^.]+\.js", path.name)]
+          if len(candidates) != 1:
+              raise SystemExit("Expected one fingerprinted Blazor dotnet runtime module.")
+          runtime = candidates[0].relative_to(root).as_posix()
+          html = index.read_text().replace('<base href="/">', f'<base href="/{os.environ["REPO_NAME"]}/">')
+          index.write_text(html.replace('id="blazor-startup"', f'id="blazor-startup" data-runtime="{runtime}"'))
           # Publish changed files with matching service-worker integrity hashes.
-          import base64, hashlib, re
           manifest = root / "service-worker-assets.js"
           path = manifest.read_text()
           data = json.loads(re.search(r"\{.*\}", path, re.S).group(0))
