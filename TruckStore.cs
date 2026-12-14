@@ -25,6 +25,7 @@ public sealed record Truck(string TruckNumber, string PartnerName, string Partne
 public sealed record Customer(string TransportName, string CustomerName, string CustomerNumber)
 {
     public Guid Id { get; init; }
+    public Guid OwnerId { get; init; }
     public string CreatedBy { get; init; } = "";
     public static readonly IReadOnlyList<string> Labels = ["Transport name", "Customer name", "Customer number"];
 
@@ -76,7 +77,7 @@ public sealed class TruckStore(HttpClient client, IConfiguration configuration)
         "trucktracker_trucks?select=id,owner_id,created_by,truck_number,partner_name,partner_number,driver_name,driver_number,vehicle_type&order=truck_number,id");
 
     public Task<List<Customer>> ReadCustomers() => ReadRows<Customer>(
-        "trucktracker_customers?select=id,created_by,transport_name,customer_name,customer_number&order=customer_name,id");
+        "trucktracker_customers?select=id,owner_id,created_by,transport_name,customer_name,customer_number&order=customer_name,id");
 
     private async Task<List<T>> ReadRows<T>(string query)
     {
@@ -108,6 +109,15 @@ public sealed class TruckStore(HttpClient client, IConfiguration configuration)
         var rows = await response.Content.ReadFromJsonAsync<List<Customer>>(Json);
         return rows?.SingleOrDefault()
             ?? throw new InvalidOperationException("Reload the customer register to see the saved customer.");
+    }
+
+    public async Task<Customer> UpdateCustomer(Guid id, Customer customer)
+    {
+        using var response = await Send(HttpMethod.Patch, $"rest/v1/trucktracker_customers?id=eq.{id}",
+            new { customer.TransportName, customer.CustomerName, customer.CustomerNumber }, returnRows: true);
+        var rows = await response.Content.ReadFromJsonAsync<List<Customer>>(Json);
+        return rows?.SingleOrDefault()
+            ?? throw new InvalidOperationException("This customer could not be updated. Reload the register and try again.");
     }
 
     public async Task<Truck> Update(Guid id, Truck row)
