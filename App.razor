@@ -22,12 +22,13 @@ else
 {
     <div class="shell">
         <nav aria-label="Main">
-            <button aria-current="@(!import ? "page" : null)" disabled="@busy" @onclick="() => Navigate(false)">Trucks</button>
-            <button aria-current="@(import ? "page" : null)" disabled="@busy" @onclick="() => Navigate(true)">Import</button>
+            <button aria-current="@(screen == Screen.Trucks ? "page" : null)" disabled="@busy" @onclick="() => Navigate(Screen.Trucks)">Trucks</button>
+            <button aria-current="@(screen == Screen.Customers ? "page" : null)" disabled="@busy" @onclick="OpenCustomers">Customers</button>
+            <button aria-current="@(screen == Screen.Import ? "page" : null)" disabled="@busy" @onclick="() => Navigate(Screen.Import)">Import</button>
             <button disabled="@busy" @onclick="SignOut">Sign out</button>
         </nav>
         <main>
-            @if (!import)
+            @if (screen == Screen.Trucks)
             {
                 <div class="toolbar">
                     <h1>Truck register</h1>
@@ -52,6 +53,7 @@ else
                         <thead>
                             <tr>
                                 @foreach (var field in Truck.VisibleFields) { <th scope="col">@Truck.Labels[field]</th> }
+                                <th scope="col">Created by</th>
                                 <th scope="col">Actions</th>
                             </tr>
                             <tr>
@@ -59,6 +61,7 @@ else
                                 {
                                     <td><input aria-label="@($"Filter {Truck.Labels[field]}")" placeholder="Filter" @bind="filters[field]" @bind:event="oninput"></td>
                                 }
+                                <td><input aria-label="Filter created by" placeholder="Filter" @bind="creatorFilter" @bind:event="oninput"></td>
                                 <td></td>
                             </tr>
                         </thead>
@@ -68,8 +71,14 @@ else
                                 var values = truck.Values;
                                 <tr @key="truck.Id">
                                     @foreach (var field in Truck.VisibleFields) { <td>@values[field]</td> }
-                                    <td><button type="button" aria-label="@($"Edit truck {truck.TruckNumber}")"
-                                                disabled="@(busy || adding || editingId.HasValue)" @onclick="() => Edit(truck)">Edit</button></td>
+                                    <td>@truck.CreatedBy</td>
+                                    <td>
+                                        @if (truck.OwnerId == Store.UserId)
+                                        {
+                                            <button type="button" aria-label="@($"Edit truck {truck.TruckNumber}")"
+                                                    disabled="@(busy || adding || editingId.HasValue)" @onclick="() => Edit(truck)">Edit</button>
+                                        }
+                                    </td>
                                 </tr>
                             }
                         </tbody>
@@ -79,6 +88,67 @@ else
                     <span aria-live="polite">@Filtered.Count() truck(s)</span>
                     <button @onclick="ClearFilters">Clear filters</button>
                     <button disabled="@busy" @onclick="() => Run(Load)">Reload</button>
+                </div>
+            }
+            else if (screen == Screen.Customers)
+            {
+                <div class="toolbar">
+                    <h1>Customer register</h1>
+                    <button class="primary" disabled="@(busy || addingCustomer)" @onclick="() => addingCustomer = true">Add customer details</button>
+                </div>
+                @if (addingCustomer)
+                {
+                    <form class="panel" @onsubmit="SaveCustomer" @onsubmit:preventDefault>
+                        <h2>New customer</h2>
+                        <div class="fields">
+                            @for (var i = 0; i < Customer.Labels.Count; i++)
+                            {
+                                var field = i;
+                                <label>@Customer.Labels[field]
+                                    <input required maxlength="160" type="@(field == 2 ? "tel" : "text")"
+                                           @bind="customerDraft[field]" @bind:event="oninput">
+                                </label>
+                            }
+                        </div>
+                        <div class="actions">
+                            <button class="primary" disabled="@busy">Save customer</button>
+                            <button type="button" disabled="@busy" @onclick="CloseCustomerDraft">Cancel</button>
+                        </div>
+                    </form>
+                }
+                <div class="table-scroll">
+                    <table>
+                        <thead>
+                            <tr>
+                                @foreach (var label in Customer.Labels) { <th scope="col">@label</th> }
+                                <th scope="col">Created by</th>
+                            </tr>
+                            <tr>
+                                @for (var i = 0; i < Customer.Labels.Count; i++)
+                                {
+                                    var field = i;
+                                    <td><input aria-label="@($"Filter {Customer.Labels[field]}")" placeholder="Filter"
+                                               @bind="customerFilters[field]" @bind:event="oninput"></td>
+                                }
+                                <td><input aria-label="Filter customer created by" placeholder="Filter"
+                                           @bind="customerCreatorFilter" @bind:event="oninput"></td>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var customer in FilteredCustomers)
+                            {
+                                <tr @key="customer.Id">
+                                    @foreach (var value in customer.Values) { <td>@value</td> }
+                                    <td>@customer.CreatedBy</td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <div class="toolbar footer">
+                    <span aria-live="polite">@FilteredCustomers.Count() customer(s)</span>
+                    <button @onclick="ClearCustomerFilters">Clear filters</button>
+                    <button disabled="@busy" @onclick="OpenCustomers">Reload</button>
                 </div>
             }
             else
@@ -119,7 +189,13 @@ else
 }
 @code {
     private string username = "", password = "", message = "";
-    private bool import, adding, busy, error;
+    private enum Screen { Trucks, Customers, Import }
+    private Screen screen;
+    private bool adding, addingCustomer, busy, error;
+    private string creatorFilter = "", customerCreatorFilter = "";
+    private string[] customerDraft = ["", "", ""];
+    private readonly string[] customerFilters = ["", "", ""];
+    private List<Customer> customers = [];
     private Guid? editingId;
     private ElementReference fileInput, cameraInput;
     private string[] draft = EmptyFields();
@@ -130,11 +206,49 @@ else
     private IEnumerable<Truck> Filtered => trucks.Where(truck =>
     {
         var values = truck.Values;
-        return Truck.VisibleFields.All(index => Truck.Key(values[index]).Contains(Truck.Key(filters[index])));
+        return Truck.VisibleFields.All(index => Matches(values[index], filters[index]))
+            && Matches(truck.CreatedBy, creatorFilter);
     });
 
     private RenderFragment Status() => @<p class="status" role="@(error ? "alert" : "status")">@(busy ? "Working…" : message)</p>;
-    private void Navigate(bool showImport) { import = showImport; message = ""; }
+    private IEnumerable<Customer> FilteredCustomers => customers.Where(customer =>
+        customer.Values.Select((value, index) => Matches(value, customerFilters[index])).All(matches => matches)
+        && Matches(customer.CreatedBy, customerCreatorFilter));
+
+    private static bool Matches(string value, string filter) => Truck.Key(value).Contains(Truck.Key(filter));
+    private void Navigate(Screen target) { screen = target; message = ""; }
+    private Task OpenCustomers()
+    {
+        Navigate(Screen.Customers);
+        return Run(async () => customers = await Store.ReadCustomers());
+    }
+
+    private void CloseCustomerDraft()
+    {
+        addingCustomer = false;
+        customerDraft = ["", "", ""];
+        message = "";
+    }
+
+    private void ClearCustomerFilters()
+    {
+        Array.Fill(customerFilters, "");
+        customerCreatorFilter = "";
+    }
+
+    private Task SaveCustomer() => Run(async () =>
+    {
+        var customer = Customer.From(customerDraft);
+        var keys = customer.Values.Select(Truck.Key).ToArray();
+        if (keys.Any(string.IsNullOrEmpty))
+            throw new InvalidOperationException("Enter a transport name, customer name, and customer number.");
+        if (keys.Distinct().Count() != keys.Length)
+            throw new InvalidOperationException("Transport name, customer name, and customer number must differ.");
+        customers.Add(await Store.SaveCustomer(customer));
+        ClearCustomerFilters();
+        CloseCustomerDraft();
+        message = "Customer added.";
+    });
     private void CloseDraft() { adding = false; editingId = null; draft = EmptyFields(); message = ""; }
     private void Edit(Truck truck)
     {
@@ -143,7 +257,11 @@ else
         NormalizeVehicleType(draft);
         message = "";
     }
-    private void ClearFilters() => Array.Fill(filters, "");
+    private void ClearFilters()
+    {
+        Array.Fill(filters, "");
+        creatorFilter = "";
+    }
     private void SignOut()
     {
         Store.SignOut();
@@ -151,7 +269,10 @@ else
         review.Clear();
         ClearFilters();
         CloseDraft();
-        import = false;
+        customers.Clear();
+        ClearCustomerFilters();
+        CloseCustomerDraft();
+        screen = Screen.Trucks;
     }
 
     private async Task Run(Func<Task> action)
@@ -201,7 +322,7 @@ else
         var count = review.Count;
         await Save(review);
         review.Clear();
-        Navigate(false);
+        Navigate(Screen.Trucks);
         message = $"Added {count} truck(s).";
     });
 
@@ -246,11 +367,11 @@ else
     }
     private Task Export() => Run(async () =>
     {
-        var labels = Truck.VisibleFields.Select(field => Truck.Labels[field].ToUpperInvariant()).ToArray();
+        var labels = Truck.VisibleFields.Select(field => Truck.Labels[field].ToUpperInvariant()).Append("CREATED BY").ToArray();
         var rows = Filtered.Select(truck =>
         {
             var values = truck.Values;
-            return Truck.VisibleFields.Select(field => values[field].ToUpperInvariant()).ToArray();
+            return Truck.VisibleFields.Select(field => values[field].ToUpperInvariant()).Append(truck.CreatedBy).ToArray();
         }).ToArray();
         await JS.InvokeVoidAsync("truckFiles.export", labels, rows);
     });

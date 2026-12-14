@@ -8,6 +8,8 @@ public sealed record Truck(string TruckNumber, string PartnerName, string Partne
     string DriverName, string DriverNumber, string VehicleType)
 {
     public Guid Id { get; init; }
+    public Guid OwnerId { get; init; }
+    public string CreatedBy { get; init; } = "";
 
     public static readonly string[] Labels = ["Truck number", "Partner name", "Partner number", "Driver name", "Driver number", "Vehicle type"];
     public static readonly IReadOnlyList<int> VisibleFields = [0, 1, 2, 4, 5];
@@ -20,10 +22,21 @@ public sealed record Truck(string TruckNumber, string PartnerName, string Partne
     public static string Key(string text) => Regex.Replace(text.ToLowerInvariant(), @"[^\p{L}\p{N}]", "");
 }
 
+public sealed record Customer(string TransportName, string CustomerName, string CustomerNumber)
+{
+    public Guid Id { get; init; }
+    public string CreatedBy { get; init; } = "";
+    public static readonly IReadOnlyList<string> Labels = ["Transport name", "Customer name", "Customer number"];
+
+    public string[] Values => [TransportName, CustomerName, CustomerNumber];
+    public static Customer From(string[] fields) => new(fields[0].Trim().ToUpperInvariant(),
+        fields[1].Trim().ToUpperInvariant(), fields[2].Trim());
+}
+
 public sealed class TruckStore(HttpClient client, IConfiguration configuration)
 {
     private string? token;
-    private Guid? owner;
+    public Guid? UserId { get; private set; }
     public bool Configured => Uri.TryCreate(configuration["Supabase:Url"], UriKind.Absolute, out var url)
         && url.Scheme == "https" && !string.IsNullOrWhiteSpace(configuration["Supabase:PublishableKey"]);
     public bool SignedIn => token is not null;
@@ -39,36 +52,62 @@ public sealed class TruckStore(HttpClient client, IConfiguration configuration)
         var session = await response.Content.ReadFromJsonAsync<Session>(Json)
             ?? throw new InvalidOperationException("Sign-in returned an empty session.");
         token = session.AccessToken;
-        owner = session.User.Id;
+        UserId = session.User.Id;
+        try
+        {
+            using var approval = await Send(HttpMethod.Post, "rest/v1/rpc/trucktracker_is_member", new { });
+            if (!await approval.Content.ReadFromJsonAsync<bool>())
+                throw new InvalidOperationException("This account is not enabled for TruckTracker.");
+        }
+        catch
+        {
+            SignOut();
+            throw;
+        }
     }
 
     public void SignOut()
     {
         token = null;
-        owner = null;
+        UserId = null;
     }
 
-    public async Task<List<Truck>> Read()
+    public Task<List<Truck>> Read() => ReadRows<Truck>(
+        "trucktracker_trucks?select=id,owner_id,created_by,truck_number,partner_name,partner_number,driver_name,driver_number,vehicle_type&order=truck_number,id");
+
+    public Task<List<Customer>> ReadCustomers() => ReadRows<Customer>(
+        "trucktracker_customers?select=id,created_by,transport_name,customer_name,customer_number&order=customer_name,id");
+
+    private async Task<List<T>> ReadRows<T>(string query)
     {
         const int pageSize = 500;
-        var trucks = new List<Truck>();
+        var rows = new List<T>();
         for (var offset = 0; ; offset += pageSize)
         {
             using var response = await Send(HttpMethod.Get,
-                $"rest/v1/trucktracker_trucks?select=id,truck_number,partner_name,partner_number,driver_name,driver_number,vehicle_type&order=truck_number,id&limit={pageSize}&offset={offset}");
-            var page = await response.Content.ReadFromJsonAsync<List<Truck>>(Json) ?? [];
-            trucks.AddRange(page);
-            if (page.Count < pageSize) return trucks;
+                $"rest/v1/{query}&limit={pageSize}&offset={offset}");
+            var page = await response.Content.ReadFromJsonAsync<List<T>>(Json) ?? [];
+            rows.AddRange(page);
+            if (page.Count < pageSize) return rows;
         }
     }
 
     public async Task<List<Truck>> Save(IEnumerable<Truck> trucks)
     {
-        var rows = trucks.Select(row => new { owner_id = owner, row.TruckNumber, row.PartnerName,
+        var rows = trucks.Select(row => new { row.TruckNumber, row.PartnerName,
             row.PartnerNumber, row.DriverName, row.DriverNumber, row.VehicleType }).ToArray();
         using var response = await Send(HttpMethod.Post, "rest/v1/trucktracker_trucks", rows, returnRows: true);
         return await response.Content.ReadFromJsonAsync<List<Truck>>(Json)
             ?? throw new InvalidOperationException("Reload the register to see the saved trucks.");
+    }
+
+    public async Task<Customer> SaveCustomer(Customer customer)
+    {
+        using var response = await Send(HttpMethod.Post, "rest/v1/trucktracker_customers",
+            new { customer.TransportName, customer.CustomerName, customer.CustomerNumber }, returnRows: true);
+        var rows = await response.Content.ReadFromJsonAsync<List<Customer>>(Json);
+        return rows?.SingleOrDefault()
+            ?? throw new InvalidOperationException("Reload the customer register to see the saved customer.");
     }
 
     public async Task<Truck> Update(Guid id, Truck row)
@@ -99,7 +138,9 @@ public sealed class TruckStore(HttpClient client, IConfiguration configuration)
                 failure.Message?.Contains("trucktracker_trucks_check", StringComparison.Ordinal) == true =>
                 "The database still requires Driver Name. Apply Database/002_optional_driver_name.sql in the TruckTracker Supabase SQL Editor.",
             400 when failure?.Code == "23514" =>
-                "A truck value failed a database rule. Check that the visible fields are distinct and at most 160 characters.",
+                "Check that all fields are filled, distinct, and at most 160 characters.",
+            404 when failure?.Code is "PGRST202" or "PGRST205" =>
+                "Apply Database/004_customers_and_creators.sql to enable the team register.",
             400 when !string.IsNullOrWhiteSpace(failure?.Code) =>
                 $"Supabase rejected the request (HTTP {status}, code {failure.Code}).",
             401 => "Your session expired. Sign out and sign in again.",
