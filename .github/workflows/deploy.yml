@@ -18,7 +18,7 @@ jobs:
           dotnet-version: 10.0.x
       - run: dotnet publish TruckTracker.csproj -c Release -o artifacts/pages
       - name: Configure Pages build
-        if: github.event_name == 'workflow_dispatch' && github.ref_name == 'main'
+        if: github.ref_name == 'main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[deploy pages]')))
         env:
           SUPABASE_URL: ${{ vars.TRUCKTRACKER_SUPABASE_URL }}
           SUPABASE_PUBLISHABLE_KEY: ${{ vars.TRUCKTRACKER_SUPABASE_PUBLISHABLE_KEY }}
@@ -54,12 +54,12 @@ jobs:
           (root / ".nojekyll").touch()
           PY
       - uses: actions/upload-pages-artifact@v4
-        if: github.event_name == 'workflow_dispatch' && github.ref_name == 'main'
+        if: github.ref_name == 'main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[deploy pages]')))
         with:
           path: artifacts/pages/wwwroot
 
   deploy:
-    if: github.event_name == 'workflow_dispatch' && github.ref_name == 'main'
+    if: github.ref_name == 'main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[deploy pages]')))
     needs: build
     runs-on: ubuntu-latest
     permissions:
