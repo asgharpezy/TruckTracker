@@ -27,3 +27,5 @@ Push the source to the `TruckTracker` repository. In Pages settings select GitHu
 Apply `Database/004_customers_and_creators.sql` before deploying the updated app. It backfills each truck’s creator from its existing owner account. It also makes truck numbers unique across the shared register. If two accounts already saved the same truck number, reconcile the duplicate records before applying the migration.
 
 The Customers tab records transport name, customer name, and customer number. It filters on each field and on creator. Truck and customer creator names are set by the database from the signed-in account.
+
+Run `Database/005_backfill_admin_creator.sql` once to label all rows present at the cutover as Admin in **Created By User**. This updates the displayed attribution and preserves the original account IDs and editing permissions. Inserts after the migration use the signed-in account. Applying the script again later would relabel those newer rows as Admin.

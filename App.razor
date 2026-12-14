@@ -53,7 +53,7 @@ else
                         <thead>
                             <tr>
                                 @foreach (var field in Truck.VisibleFields) { <th scope="col">@Truck.Labels[field]</th> }
-                                <th scope="col">Created by</th>
+                                <th scope="col">Created By User</th>
                                 <th scope="col">Actions</th>
                             </tr>
                             <tr>
@@ -61,7 +61,7 @@ else
                                 {
                                     <td><input aria-label="@($"Filter {Truck.Labels[field]}")" placeholder="Filter" @bind="filters[field]" @bind:event="oninput"></td>
                                 }
-                                <td><input aria-label="Filter created by" placeholder="Filter" @bind="creatorFilter" @bind:event="oninput"></td>
+                                <td><input aria-label="Filter truck creator" placeholder="Filter" @bind="creatorFilter" @bind:event="oninput"></td>
                                 <td></td>
                             </tr>
                         </thead>
@@ -121,7 +121,7 @@ else
                         <thead>
                             <tr>
                                 @foreach (var label in Customer.Labels) { <th scope="col">@label</th> }
-                                <th scope="col">Created by</th>
+                                <th scope="col">Created By User</th>
                             </tr>
                             <tr>
                                 @for (var i = 0; i < Customer.Labels.Count; i++)
@@ -130,7 +130,7 @@ else
                                     <td><input aria-label="@($"Filter {Customer.Labels[field]}")" placeholder="Filter"
                                                @bind="customerFilters[field]" @bind:event="oninput"></td>
                                 }
-                                <td><input aria-label="Filter customer created by" placeholder="Filter"
+                                <td><input aria-label="Filter customer creator" placeholder="Filter"
                                            @bind="customerCreatorFilter" @bind:event="oninput"></td>
                             </tr>
                         </thead>
@@ -367,7 +367,7 @@ else
     }
     private Task Export() => Run(async () =>
     {
-        var labels = Truck.VisibleFields.Select(field => Truck.Labels[field].ToUpperInvariant()).Append("CREATED BY").ToArray();
+        var labels = Truck.VisibleFields.Select(field => Truck.Labels[field].ToUpperInvariant()).Append("CREATED BY USER").ToArray();
         var rows = Filtered.Select(truck =>
         {
             var values = truck.Values;
