@@ -1,5 +1,5 @@
 // Run with playwright-core, tesseract.js@6.0.1 and @tesseract.js-data/eng installed.
-// Start the development server, then run node Tests/import.cjs <register.jpeg>.
+// Start the development server, then run node Tests/import.cjs <register.jpeg or TruckRegister.png>.
 const { chromium } = require("playwright-core");
 const assert = require("node:assert/strict");
 const path = require("node:path");
@@ -79,6 +79,9 @@ const id = "10000000-0000-0000-0000-000000000001";
         await page.setInputFiles("#truck-file", process.argv[2]);
         await page.locator("main .primary").first().click();
         await page.waitForSelector("fieldset:nth-of-type(15)", { timeout: 120000 });
+        assert.equal(await page.locator("fieldset").count(), 15);
+        assert.ok(await page.locator("fieldset").evaluateAll(rows =>
+            rows.every(row => row.querySelectorAll("input")[3].value === "")));
         // Use synthetic contact details for the duplicate fixture.
         const second = page.locator("fieldset").nth(1);
         for (const [i, value] of ["XX01AB0001", "Example Partner", "0000000001", "", "0000000002"].entries())

@@ -117,6 +117,18 @@
             const x = xs[i].end + 1, y = ys[j].end + 1;
             const w = xs[i+1].start - x, h = ys[j+1].start - y;
             if (w < 3 || h < 3) return { text: "", uncertain: true };
+            // A blank optional cell can produce noise in single-line OCR.
+            // Inspect the interior only, excluding antialiasing at the grid edges.
+            if (j > 0) {
+                let ink = 0;
+                for (let py = y + 1; py < y + h - 1 && ink < 4; py++) {
+                    for (let px = x + 1; px < x + w - 1 && ink < 4; px++) {
+                        const p = 4 * (py * width + px);
+                        if (pixels[p] + pixels[p+1] + pixels[p+2] < 480) ink++;
+                    }
+                }
+                if (ink < 4) return { text: "", uncertain: true };
+            }
             const scale = Math.min(4, targetHeight / h);
             canvas.width = Math.round(w * scale) + 32;
             canvas.height = Math.round(h * scale) + 32;

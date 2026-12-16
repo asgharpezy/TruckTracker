@@ -515,7 +515,15 @@ else
     private Task Extract(ElementReference input, bool resetInput = false) => Run(async () =>
     {
         ClearReview();
-        var result = await JS.InvokeAsync<Extraction>("truckFiles.read", input, Truck.Labels, resetInput);
+        Extraction result;
+        try
+        {
+            result = await JS.InvokeAsync<Extraction>("truckFiles.read", input, Truck.Labels, resetInput);
+        }
+        catch (JSException)
+        {
+            throw new InvalidOperationException("The file reader is unavailable or out of date. Reload TruckTracker while online and choose the file again.");
+        }
         if (result.Error is not null) throw new InvalidOperationException(result.Error);
         rawOcr = result.Raw;
         if (result.Rows.Length == 0)
