@@ -1,11 +1,11 @@
 @foreach (var field in Truck.VisibleFields)
 {
     <label>
-        @Truck.Labels[field]
+        @Truck.Labels[field]@(field == 3 ? " (optional)" : "")
         @if (field == Truck.Labels.Length - 1)
         {
             var recognized = Truck.VehicleTypes.Contains(Values[field]);
-            <select required @bind:get="@(recognized ? Values[field] : "")" @bind:set="value => Values[field] = value ?? string.Empty">
+            <select required="@(!SkipValidation)" @bind:get="@(recognized ? Values[field] : "")" @bind:set="value => { Values[field] = value ?? string.Empty; return NotifyChange(); }">
                 <option value="">Select vehicle type</option>
                 @foreach (var vehicleType in Truck.VehicleTypes)
                 {
@@ -19,11 +19,14 @@
         }
         else
         {
-            <input type="@(field is 2 or 4 ? "tel" : "text")" required maxlength="160" @bind="Values[field]" @bind:event="oninput">
+            <input type="@(field is 2 or 4 ? "tel" : "text")" required="@(!SkipValidation && field != 3)" maxlength="160" @bind="Values[field]" @bind:event="oninput" @bind:after="NotifyChange">
         }
     </label>
 }
 
 @code {
+    private Task NotifyChange() => FieldChanged.InvokeAsync();
+    [Parameter] public bool SkipValidation { get; set; }
+    [Parameter] public EventCallback FieldChanged { get; set; }
     [Parameter, EditorRequired] public string[] Values { get; set; } = [];
 }

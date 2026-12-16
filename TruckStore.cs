@@ -1,3 +1,4 @@
+using Microsoft.JSInterop;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.RegularExpressions;
@@ -12,12 +13,12 @@ public sealed record Truck(string TruckNumber, string PartnerName, string Partne
     public string CreatedBy { get; init; } = "";
 
     public static readonly string[] Labels = ["Truck number", "Partner name", "Partner number", "Driver name", "Driver number", "Vehicle type"];
-    public static readonly IReadOnlyList<int> VisibleFields = [0, 1, 2, 4, 5];
+    public static readonly IReadOnlyList<int> VisibleFields = [0, 1, 2, 3, 4, 5];
     public static readonly IReadOnlyList<string> VehicleTypes = ["20 FEET", "22 FEET", "24 FEET", "32 MXL", "32 SXL"];
     public string[] Values => [TruckNumber, PartnerName, PartnerNumber, DriverName, DriverNumber, VehicleType];
 
     public static Truck From(string[] fields) => new(fields[0].Trim().ToUpperInvariant(), fields[1].Trim().ToUpperInvariant(),
-        fields[2].Trim().ToUpperInvariant(), "", fields[4].Trim().ToUpperInvariant(), fields[5].Trim().ToUpperInvariant());
+        fields[2].Trim().ToUpperInvariant(), fields[3].Trim().ToUpperInvariant(), fields[4].Trim().ToUpperInvariant(), fields[5].Trim().ToUpperInvariant());
 
     public static string Key(string text) => Regex.Replace(text.ToLowerInvariant(), @"[^\p{L}\p{N}]", "");
 }
@@ -34,43 +35,79 @@ public sealed record Customer(string TransportName, string CustomerName, string 
         fields[1].Trim().ToUpperInvariant(), fields[2].Trim());
 }
 
-public sealed class TruckStore(HttpClient client, IConfiguration configuration)
+public sealed class SessionEndedException(string message) : InvalidOperationException(message);
+
+public sealed class TruckStore(HttpClient client, IConfiguration configuration, IJSRuntime js)
 {
     private string? token;
+    private bool signingIn;
     public Guid? UserId { get; private set; }
     public bool Configured => Uri.TryCreate(configuration["Supabase:Url"], UriKind.Absolute, out var url)
         && url.Scheme == "https" && !string.IsNullOrWhiteSpace(configuration["Supabase:PublishableKey"]);
-    public bool SignedIn => token is not null;
+    public bool SignedIn => token is not null && !signingIn;
     private static readonly System.Text.Json.JsonSerializerOptions Json = new()
     {
         PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.SnakeCaseLower
     };
 
-    public async Task SignIn(string username, string password)
+    private sealed record StoredSession(string? Access, Guid? UserId, bool Retry);
+
+    public async Task Restore()
     {
-        using var response = await Send(HttpMethod.Post, "auth/v1/token?grant_type=password",
-            new { email = username.Trim().ToLowerInvariant() + "@users.trucktracker.invalid", password });
-        var session = await response.Content.ReadFromJsonAsync<Session>(Json)
-            ?? throw new InvalidOperationException("Sign-in returned an empty session.");
-        token = session.AccessToken;
-        UserId = session.User.Id;
-        try
+        if (!Configured) return;
+        await js.InvokeVoidAsync("truckSession.configure", configuration["Supabase:Url"], configuration["Supabase:PublishableKey"]);
+        if (await Acquire()) await CheckMembership();
+    }
+
+    private async Task<bool> Acquire(string? rejected = null)
+    {
+        var session = await js.InvokeAsync<StoredSession?>("truckSession.acquire", UserId, rejected);
+        if (session?.Retry == true)
+            throw new InvalidOperationException("Could not renew your session. Check your connection and retry.");
+        token = session?.Access;
+        UserId = session?.UserId;
+        return token is not null;
+    }
+
+    private async Task CheckMembership()
+    {
+        using var approval = await Send(HttpMethod.Post, "rest/v1/rpc/trucktracker_is_member", new { });
+        if (!await approval.Content.ReadFromJsonAsync<bool>())
         {
-            using var approval = await Send(HttpMethod.Post, "rest/v1/rpc/trucktracker_is_member", new { });
-            if (!await approval.Content.ReadFromJsonAsync<bool>())
-                throw new InvalidOperationException("This account is not enabled for TruckTracker.");
-        }
-        catch
-        {
-            SignOut();
-            throw;
+            await SignOut();
+            throw new SessionEndedException("This account is not enabled for TruckTracker.");
         }
     }
 
-    public void SignOut()
+    public async Task SignIn(string username, string password)
     {
+        signingIn = true;
+        try
+        {
+            using var response = await Send(HttpMethod.Post, "auth/v1/token?grant_type=password",
+                new { email = username.Trim().ToLowerInvariant() + "@users.trucktracker.invalid", password });
+            var session = await response.Content.ReadFromJsonAsync<Session>(Json)
+                ?? throw new InvalidOperationException("Sign-in returned an empty session.");
+            token = session.AccessToken;
+            UserId = session.User.Id;
+            await CheckMembership();
+            await js.InvokeVoidAsync("truckSession.save", token, session.RefreshToken, UserId, session.ExpiresIn);
+        }
+        catch
+        {
+            token = null;
+            UserId = null;
+            throw;
+        }
+        finally { signingIn = false; }
+    }
+
+    public async Task SignOut()
+    {
+        var id = UserId;
         token = null;
         UserId = null;
+        await js.InvokeVoidAsync("truckSession.clear", id);
     }
 
     public Task<List<Truck>> Read() => ReadRows<Truck>(
@@ -123,7 +160,7 @@ public sealed class TruckStore(HttpClient client, IConfiguration configuration)
     public async Task<Truck> Update(Guid id, Truck row)
     {
         using var response = await Send(HttpMethod.Patch, $"rest/v1/trucktracker_trucks?id=eq.{id}",
-            new { row.TruckNumber, row.PartnerName, row.PartnerNumber, row.DriverNumber, row.VehicleType }, returnRows: true);
+            new { row.TruckNumber, row.PartnerName, row.PartnerNumber, row.DriverName, row.DriverNumber, row.VehicleType }, returnRows: true);
         var updated = await response.Content.ReadFromJsonAsync<List<Truck>>(Json);
         return updated?.SingleOrDefault()
             ?? throw new InvalidOperationException("This truck could not be updated. Reload the register and try again.");
@@ -131,12 +168,31 @@ public sealed class TruckStore(HttpClient client, IConfiguration configuration)
 
     private async Task<HttpResponseMessage> Send(HttpMethod method, string path, object? body = null, bool returnRows = false)
     {
+        if (!signingIn && (!SignedIn || !await Acquire()))
+            throw new SessionEndedException("Your session ended. Sign in again.");
+        var access = token;
+        var response = await Request(method, path, body, returnRows, access);
+        if (!signingIn && response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        {
+            response.Dispose();
+            if (!await Acquire(access)) throw new SessionEndedException("Your session ended. Sign in again.");
+            response = await Request(method, path, body, returnRows, token);
+        }
+        return await CheckResponse(response, path);
+    }
+
+    private async Task<HttpResponseMessage> Request(HttpMethod method, string path, object? body, bool returnRows, string? access)
+    {
         using var request = new HttpRequestMessage(method, $"{configuration["Supabase:Url"]?.TrimEnd('/')}/{path}");
         request.Headers.Add("apikey", configuration["Supabase:PublishableKey"]);
-        if (token is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        if (access is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", access);
         if (returnRows) request.Headers.Add("Prefer", "return=representation");
         if (body is not null) request.Content = JsonContent.Create(body, options: Json);
-        var response = await client.SendAsync(request);
+        return await client.SendAsync(request);
+    }
+
+    private static async Task<HttpResponseMessage> CheckResponse(HttpResponseMessage response, string path)
+    {
         if (response.IsSuccessStatusCode) return response;
         using var failedResponse = response;
         var status = (int)response.StatusCode;
@@ -155,7 +211,11 @@ public sealed class TruckStore(HttpClient client, IConfiguration configuration)
                 $"Supabase rejected the request (HTTP {status}, code {failure.Code}).",
             401 => "Your session expired. Sign out and sign in again.",
             403 => "Your account does not have access.",
-            409 => "A truck with that number already exists. Reload the register before retrying.",
+            409 when failure?.Message?.Contains("trucktracker_shared_unique_number", StringComparison.Ordinal) == true =>
+                "This database still limits each truck to one driver. Apply Database/008_truck_drivers.sql.",
+            409 when failure?.Message?.Contains("trucktracker_unique_assignment", StringComparison.Ordinal) == true =>
+                "Apply Database/009_vehicle_type_duplicates.sql to save different vehicle types for the same truck and driver.",
+            409 => "This record already exists. Refresh the register and try again.",
             _ => $"Supabase could not complete the request (HTTP {status})."
         });
     }
@@ -177,6 +237,6 @@ public sealed class TruckStore(HttpClient client, IConfiguration configuration)
     }
 
     private sealed record ApiFailure(string? Code, string? Message);
-    private sealed record Session(string AccessToken, Account User);
+    private sealed record Session(string AccessToken, string RefreshToken, int ExpiresIn, Account User);
     private sealed record Account(Guid Id);
 }

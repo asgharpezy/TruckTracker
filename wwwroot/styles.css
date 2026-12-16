@@ -47,3 +47,13 @@ tbody tr:nth-child(even) { background: #f1f5fb; }
     nav { flex-direction: row; flex-wrap: wrap; padding: 8px 12px; }
     main { padding: 16px; }
 }
+main, legend { overflow-wrap: anywhere; }
+label, input, select { min-width: 0; max-width: 100%; }
+details { margin-bottom: 16px; }
+pre { white-space: pre-wrap; text-transform: none; max-height: 18rem; overflow: auto; }
+.fresh { background: #ecfdf3; border-color: #21834c; }
+.duplicate { background: #fff0ef; border-color: #bf3730; }
+.fresh legend { color: #126535; }
+.duplicate legend { color: #98231e; }
+fieldset strong { color: #814600; }
+fieldset button { margin-top: 12px; }

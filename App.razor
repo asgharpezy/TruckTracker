@@ -1,8 +1,25 @@
 @inject TruckStore Store
 @inject IJSRuntime JS
+@inject NavigationManager Navigation
 
 <header><strong>TruckTracker</strong></header>
-@if (!Store.SignedIn)
+@if (restoring || restoreFailed)
+{
+    <main class="startup">
+        @if (restoring)
+        {
+            <p role="status">Restoring your session…</p>
+            <progress aria-label="Restoring session"></progress>
+        }
+        else
+        {
+            <p role="alert">@message</p>
+            <button class="primary" @onclick="Restore">Retry</button>
+            <button @onclick="SignOut">Sign out</button>
+        }
+    </main>
+}
+else if (!Store.SignedIn)
 {
     <main class="login">
         <h1>Sign in</h1>
@@ -30,11 +47,15 @@ else
         <main>
             @if (screen == Screen.Trucks)
             {
+                var matches = Filtered.ToList();
+                var pages = Math.Max(1, (matches.Count + PageSize - 1) / PageSize);
+                var page = Math.Min(truckPage, pages);
+                var offset = (page - 1) * PageSize;
                 <div class="toolbar">
                     <h1>Truck register</h1>
                     <div class="actions">
                         <button class="primary" disabled="@(busy || adding || editingId.HasValue)" @onclick="() => adding = true">Add truck details</button>
-                        <button disabled="@(busy || !Filtered.Any())" @onclick="Export">Export Excel</button>
+                        <button disabled="@(busy || matches.Count == 0)" @onclick="Export">Export Excel</button>
                     </div>
                 </div>
                 @if (adding || editingId.HasValue)
@@ -59,25 +80,22 @@ else
                             <tr>
                                 @foreach (var field in Truck.VisibleFields)
                                 {
-                                    <td><input aria-label="@($"Filter {Truck.Labels[field]}")" placeholder="Filter" @bind="filters[field]" @bind:event="oninput"></td>
+                                    <td><input aria-label="@($"Filter {Truck.Labels[field]}")" placeholder="Filter" @bind="filters[field]" @bind:event="oninput" @bind:after="FirstPage"></td>
                                 }
-                                <td><input aria-label="Filter truck creator" placeholder="Filter" @bind="creatorFilter" @bind:event="oninput"></td>
+                                <td><input aria-label="Filter truck creator" placeholder="Filter" @bind="creatorFilter" @bind:event="oninput" @bind:after="FirstPage"></td>
                                 <td></td>
                             </tr>
                         </thead>
                         <tbody>
-                            @foreach (var truck in Filtered)
+                            @foreach (var truck in matches.Skip(offset).Take(PageSize))
                             {
                                 var values = truck.Values;
                                 <tr @key="truck.Id">
                                     @foreach (var field in Truck.VisibleFields) { <td>@values[field]</td> }
                                     <td>@truck.CreatedBy</td>
                                     <td>
-                                        @if (truck.OwnerId == Store.UserId)
-                                        {
-                                            <button type="button" aria-label="@($"Edit truck {truck.TruckNumber}")"
-                                                    disabled="@(busy || adding || editingId.HasValue)" @onclick="() => Edit(truck)">Edit</button>
-                                        }
+                                        <button type="button" aria-label="@($"Edit truck {truck.TruckNumber}")"
+                                                disabled="@(busy || adding || editingId.HasValue)" @onclick="() => Edit(truck)">Edit</button>
                                     </td>
                                 </tr>
                             }
@@ -85,7 +103,15 @@ else
                     </table>
                 </div>
                 <div class="toolbar footer">
-                    <span aria-live="polite">@Filtered.Count() truck(s)</span>
+                    <span aria-live="polite">@(matches.Count == 0 ? "0 trucks" : $"{offset + 1}–{Math.Min(offset + PageSize, matches.Count)} of {matches.Count} trucks")</span>
+                    @if (pages > 1)
+                    {
+                        <div class="actions" role="group" aria-label="Truck pages">
+                            <button disabled="@(busy || page == 1)" @onclick="() => truckPage = page - 1">Previous</button>
+                            <span>Page @(page) of @pages</span>
+                            <button disabled="@(busy || page == pages)" @onclick="() => truckPage = page + 1">Next</button>
+                        </div>
+                    }
                     <button @onclick="ClearFilters">Clear filters</button>
                     <button disabled="@busy" @onclick="() => Run(Load)">Reload</button>
                 </div>
@@ -143,12 +169,9 @@ else
                                     @foreach (var value in customer.Values) { <td>@value</td> }
                                     <td>@customer.CreatedBy</td>
                                     <td>
-                                        @if (customer.OwnerId == Store.UserId)
-                                        {
-                                            <button type="button" aria-label="@($"Edit customer {customer.CustomerName}")"
-                                                    disabled="@(busy || addingCustomer || editingCustomerId.HasValue)"
-                                                    @onclick="() => EditCustomer(customer)">Edit</button>
-                                        }
+                                        <button type="button" aria-label="@($"Edit customer {customer.CustomerName}")"
+                                                disabled="@(busy || addingCustomer || editingCustomerId.HasValue)"
+                                                @onclick="() => EditCustomer(customer)">Edit</button>
                                     </td>
                                 </tr>
                             }
@@ -177,19 +200,33 @@ else
                     </div>
                     <p>For Excel, use the register headers on the first row. For images, use a clear table or labeled fields.</p>
                 </div>
+                @if (rawOcr is not null)
+                {
+                    <details open="@(review.Count == 0)">
+                        <summary>Raw OCR text</summary>
+                        <pre>@(string.IsNullOrWhiteSpace(rawOcr) ? "No readable text detected." : rawOcr)</pre>
+                    </details>
+                }
                 @if (review.Count > 0)
                 {
+                    var skipped = CompareImportRows();
                     <form @onsubmit="SaveImport" @onsubmit:preventDefault>
-                        <h2>Review extracted trucks</h2>
+                        <h2>Review @review.Count trucks</h2>
                         @for (var i = 0; i < review.Count; i++)
                         {
                             var row = review[i];
-                            <fieldset class="panel">
-                                <legend>Row @(i + 1)</legend>
-                                <div class="fields"><TruckFields Values="row" /></div>
+                            skipped.TryGetValue(row, out var match);
+                            <fieldset @key="row" class="panel @(match is null ? "fresh" : "duplicate")" disabled="@busy">
+                                <legend>Row @(i + 1) · @(match ?? "New")</legend>
+                                @if (warnings.TryGetValue(row, out var warning))
+                                {
+                                    <strong>Review OCR · @warning</strong>
+                                }
+                                <div class="fields"><TruckFields Values="row" SkipValidation="@(match is not null)" FieldChanged="StateHasChanged" /></div>
+                                <button type="button" @onclick="() => review.Remove(row)">Remove from preview</button>
                             </fieldset>
                         }
-                        <button class="primary" disabled="@busy">Confirm and add trucks</button>
+                        <button class="primary" disabled="@(busy || skipped.Count == review.Count)">OK · Save @(review.Count - skipped.Count) new trucks</button>
                     </form>
                 }
             }
@@ -212,6 +249,39 @@ else
     private readonly string[] filters = EmptyFields();
     private List<Truck> trucks = [];
     private List<string[]> review = [];
+    private string? rawOcr;
+    private readonly Dictionary<string[], string> warnings = [];
+    private sealed record Extraction(string[][] Rows, string? Raw, string[] Warnings, string? Error);
+
+    // Keep the six normalized fields in sync with trucktracker_unique_record.
+    private readonly record struct AssignmentKey(string TruckNumber, string PartnerName,
+        string PartnerNumber, string DriverName, string DriverNumber, string VehicleType)
+    {
+        public static AssignmentKey From(string[] fields) => new(Truck.Key(fields[0]),
+            Truck.Key(fields[1]), Truck.Key(fields[2]), Truck.Key(fields[3]), Truck.Key(fields[4]),
+            VehicleKey(fields[5]));
+    }
+
+    private Dictionary<string[], string> CompareImportRows()
+    {
+        var existing = trucks.Select(t => AssignmentKey.From(t.Values)).ToHashSet();
+        var seen = new HashSet<AssignmentKey>();
+        var skipped = new Dictionary<string[], string>();
+        foreach (var row in review)
+        {
+            var key = AssignmentKey.From(row);
+            if (existing.Contains(key)) skipped[row] = "Already registered · skipped";
+            else if (!seen.Add(key)) skipped[row] = "Repeated in file · skipped";
+        }
+        return skipped;
+    }
+
+    private void ClearReview()
+    {
+        review.Clear();
+        warnings.Clear();
+        rawOcr = null;
+    }
     private static string[] EmptyFields() => ["", "", "", "", "", ""];
     private IEnumerable<Truck> Filtered => trucks.Where(truck =>
     {
@@ -226,7 +296,43 @@ else
         && Matches(customer.CreatedBy, customerCreatorFilter));
 
     private static bool Matches(string value, string filter) => Truck.Key(value).Contains(Truck.Key(filter));
-    private void Navigate(Screen target) { screen = target; message = ""; }
+    private bool restoring = true, restoreFailed;
+    protected override Task OnInitializedAsync() => Restore();
+
+    private async Task Restore()
+    {
+        restoring = true;
+        restoreFailed = false;
+        message = "";
+        try
+        {
+            await Store.Restore();
+            if (!Store.SignedIn) return;
+            screen = new Uri(Navigation.Uri).Fragment switch
+            {
+                "#customers" => Screen.Customers,
+                "#import" => Screen.Import,
+                _ => Screen.Trucks
+            };
+            await Load();
+            if (screen == Screen.Customers) customers = await Store.ReadCustomers();
+        }
+        catch (Exception ex)
+        {
+            restoreFailed = ex is not SessionEndedException;
+            error = true;
+            message = ex is JSException ? "Check that browser storage is enabled, then retry."
+                : ex is InvalidOperationException ? ex.Message : "Could not restore your session. Check your connection and retry.";
+        }
+        finally { restoring = false; }
+    }
+
+    private void Navigate(Screen target)
+    {
+        screen = target;
+        message = "";
+        Navigation.NavigateTo(Navigation.BaseUri + "#" + target.ToString().ToLowerInvariant(), replace: true);
+    }
     private Task OpenCustomers()
     {
         Navigate(Screen.Customers);
@@ -285,22 +391,33 @@ else
         NormalizeVehicleType(draft);
         message = "";
     }
+    private const int PageSize = 20;
+    private int truckPage = 1;
+    private void FirstPage() => truckPage = 1;
     private void ClearFilters()
     {
+        FirstPage();
         Array.Fill(filters, "");
         creatorFilter = "";
     }
-    private void SignOut()
+    private async Task SignOut()
     {
-        Store.SignOut();
+        restoreFailed = false;
+        try { await Store.SignOut(); }
+        finally { ClearAccount(); }
+    }
+
+    private void ClearAccount()
+    {
+        username = password = "";
         trucks.Clear();
-        review.Clear();
+        ClearReview();
         ClearFilters();
         CloseDraft();
         customers.Clear();
         ClearCustomerFilters();
         CloseCustomerDraft();
-        screen = Screen.Trucks;
+        Navigate(Screen.Trucks);
     }
 
     private async Task Run(Func<Task> action)
@@ -312,8 +429,12 @@ else
         try { await action(); }
         catch (Exception exception)
         {
+            if (!Store.SignedIn && exception is SessionEndedException) ClearAccount();
             error = true;
-            message = exception.Message;
+            message = exception is HttpRequestException or TaskCanceledException ? "Connection interrupted. Please retry."
+                : exception is JSException
+                ? "Could not read or write the file. Check the format and your connection, then retry."
+                : exception.Message;
         }
         finally { busy = false; }
     }
@@ -322,6 +443,8 @@ else
     {
         try { await Store.SignIn(username, password); }
         finally { password = ""; }
+        username = "";
+        Navigate(Screen.Trucks);
         await Load();
     });
 
@@ -335,7 +458,6 @@ else
             var record = Validate([draft], id).Single();
             trucks[index] = await Store.Update(id, record);
             CloseDraft();
-            ClearFilters();
             message = "Truck updated.";
             return;
         }
@@ -347,11 +469,14 @@ else
 
     private Task SaveImport() => Run(async () =>
     {
-        var count = review.Count;
-        await Save(review);
-        review.Clear();
+        await Load();
+        var skipped = CompareImportRows();
+        var pending = review.Where(row => !skipped.ContainsKey(row)).ToList();
+        if (pending.Count == 0) throw new InvalidOperationException("All trucks are already registered.");
+        await Save(pending);
+        ClearReview();
         Navigate(Screen.Trucks);
-        message = $"Added {count} truck(s).";
+        message = $"Added {pending.Count} truck(s). Skipped {skipped.Count} duplicate row(s).";
     });
 
     private async Task Save(IEnumerable<string[]> rows)
@@ -362,44 +487,68 @@ else
 
     private List<Truck> Validate(IEnumerable<string[]> rows, Guid? editing = null)
     {
-        var used = trucks.Where(truck => truck.Id != editing).Select(truck => Truck.Key(truck.TruckNumber)).ToHashSet();
+        var used = trucks.Where(truck => truck.Id != editing).Select(truck => AssignmentKey.From(truck.Values)).ToHashSet();
         var pending = new List<Truck>();
         foreach (var row in rows)
         {
             var record = Truck.From(row);
             var keys = record.Values.Select(Truck.Key).ToArray();
-            var rowNumber = pending.Count + 1;
+            var rowNumber = screen == Screen.Import ? review.IndexOf(row) + 1 : pending.Count + 1;
             foreach (var i in Truck.VisibleFields)
             {
+                if (i == 3) continue; // Driver name is optional and may match the partner.
                 if (keys[i].Length == 0) throw new InvalidOperationException($"Row {rowNumber}: Enter {Truck.Labels[i].ToLowerInvariant()}.");
-                var previous = Array.IndexOf(keys, keys[i]);
-                if (previous < i) throw new InvalidOperationException($"Row {rowNumber}: {Truck.Labels[previous]} and {Truck.Labels[i]} must differ.");
+                for (var previous = 0; previous < i; previous++)
+                {
+                    if (previous == 3 || (previous == 2 && i == 4)) continue;
+                    if (keys[previous] == keys[i])
+                        throw new InvalidOperationException($"Row {rowNumber}: {Truck.Labels[previous]} and {Truck.Labels[i]} must differ.");
+                }
             }
             if (!Truck.VehicleTypes.Contains(record.VehicleType))
                 throw new InvalidOperationException($"Row {rowNumber}: Select a vehicle type from the list.");
-            if (!used.Add(keys[0])) throw new InvalidOperationException($"Row {rowNumber}: Truck {record.TruckNumber} is already listed.");
+            if (!used.Add(AssignmentKey.From(row))) throw new InvalidOperationException($"Row {rowNumber}: All fields match an existing record for truck {record.TruckNumber}.");
             pending.Add(record);
         }
         return pending;
     }
     private Task Extract(ElementReference input, bool resetInput = false) => Run(async () =>
     {
-        review.Clear();
-        review = await JS.InvokeAsync<List<string[]>>("truckFiles.read", input, Truck.Labels, resetInput);
-        foreach (var row in review) NormalizeVehicleType(row);
+        ClearReview();
+        var result = await JS.InvokeAsync<Extraction>("truckFiles.read", input, Truck.Labels, resetInput);
+        if (result.Error is not null) throw new InvalidOperationException(result.Error);
+        rawOcr = result.Raw;
+        if (result.Rows.Length == 0)
+            throw new InvalidOperationException("No truck rows found. Check the headings or crop the image to the table.");
+        await Load();
+        foreach (var row in result.Rows)
+        {
+            NormalizeVehicleType(row);
+            var warning = result.Warnings.ElementAtOrDefault(review.Count);
+            if (!string.IsNullOrEmpty(warning)) warnings[row] = warning;
+            review.Add(row);
+        }
     });
+    private static string VehicleKey(string value)
+    {
+        var key = Truck.Key(value);
+        return key is "20f" or "22f" or "24f" ? key + "eet" : key;
+    }
+
     private static void NormalizeVehicleType(string[] row)
     {
-        var key = Truck.Key(row[^1]);
+        var key = VehicleKey(row[^1]);
         row[^1] = Truck.VehicleTypes.FirstOrDefault(type => Truck.Key(type) == key) ?? row[^1];
     }
     private Task Export() => Run(async () =>
     {
-        var labels = Truck.VisibleFields.Select(field => Truck.Labels[field].ToUpperInvariant()).Append("CREATED BY USER").ToArray();
+        var labels = Truck.VisibleFields.Select(field => Truck.Labels[field].ToUpperInvariant())
+            .Append("CREATED BY USER").ToArray();
         var rows = Filtered.Select(truck =>
         {
             var values = truck.Values;
-            return Truck.VisibleFields.Select(field => values[field].ToUpperInvariant()).Append(truck.CreatedBy).ToArray();
+            return Truck.VisibleFields.Select(field => values[field].ToUpperInvariant())
+                .Append(truck.CreatedBy).ToArray();
         }).ToArray();
         await JS.InvokeVoidAsync("truckFiles.export", labels, rows);
     });
