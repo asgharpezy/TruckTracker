@@ -2,24 +2,20 @@
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
 
-@if (restoring || restoreFailed || !Store.SignedIn)
+@if (!restoring && (restoreFailed || !Store.SignedIn))
 {
     <header><strong>TruckTracker</strong><ThemeSwitch /></header>
 }
-@if (restoring || restoreFailed)
+@if (restoring)
+{
+    <truck-loader restoring="true" role="status">Restoring your session…</truck-loader>
+}
+else if (restoreFailed)
 {
     <main class="startup">
-        @if (restoring)
-        {
-            <p role="status">Restoring your session…</p>
-            <progress aria-label="Restoring session"></progress>
-        }
-        else
-        {
-            <p role="alert">@message</p>
-            <button class="primary" @onclick="Restore">Retry</button>
-            <button @onclick="SignOut">Sign out</button>
-        }
+        <p role="alert">@message</p>
+        <button class="primary" @onclick="Restore">Retry</button>
+        <button @onclick="SignOut">Sign out</button>
     </main>
 }
 else if (!Store.SignedIn)

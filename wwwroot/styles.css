@@ -22,9 +22,31 @@
 * { box-sizing: border-box; }
 body { margin: 0; text-transform: uppercase; }
 .startup { max-width: 360px; margin: 56px auto; padding: 0 24px; }
-.startup-track { height: 6px; margin: 12px 0 6px; overflow: hidden; border-radius: 4px; background: var(--border); }
-.startup-track div { width: var(--blazor-load-percentage, 0%); height: 100%; background: var(--accent); }
+truck-loader {
+    --gold: #f8be5a; --wood: #ce7b2a; --tape: #ffe1a1; --bright: #8be8f6;
+    --rim: #314760; --rubber: #070e18; --wall: #23344a;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    min-height: 100vh; min-height: 100dvh; padding: 16px; text-transform: none;
+}
+:root[data-theme="light"] truck-loader {
+    --gold: #eea433; --wood: #b96727; --bright: #15b6ce;
+    --rim: #304861; --rubber: #182b42; --wall: #c1d0e2;
+}
+.loader-brand { display: flex; align-items: center; gap: 8px; font-size: 21px; letter-spacing: -.9px; font-weight: 750; }
+.loader-brand svg { width: 31px; height: 31px; }
+.loader-brand span span { color: var(--accent); }
+.loader-scene { width: min(100%, 520px); max-width: 115dvh; height: auto; }
+.loader-status, .startup-track, truck-loader progress { width: min(90%, 328px); }
+.loader-status { display: flex; justify-content: space-between; color: var(--muted); font-size: 14px; font-weight: 500; }
+.startup-percent { color: var(--ink); font-variant-numeric: tabular-nums; }
 .startup-percent::after { content: var(--blazor-load-percentage-text, "0%"); }
+.startup-track, truck-loader progress { height: 6px; margin-top: 11px; overflow: hidden; border-radius: 4px; background: var(--border); }
+.startup-track div { width: var(--blazor-load-percentage, 0%); height: 100%; background: var(--gold); }
+truck-loader progress { accent-color: var(--gold); }
+@media (prefers-reduced-motion: no-preference) {
+    .beacon { animation: signal 1.2s ease-in-out infinite alternate; }
+    @keyframes signal { from { opacity: .4; } to { opacity: 1; } }
+}
 header { display: flex; align-items: center; justify-content: space-between; padding: 6px 20px; font-size: 1.25rem;
     background: var(--side); color: var(--ink); border-bottom: 1px solid var(--divider); }
 /* The rail stays visible while the register scrolls. */
