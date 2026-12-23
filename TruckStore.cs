@@ -42,6 +42,7 @@ public sealed class TruckStore(HttpClient client, IConfiguration configuration, 
     private string? token;
     private bool signingIn;
     public Guid? UserId { get; private set; }
+    public string Username { get; private set; } = "";
     public bool Configured => Uri.TryCreate(configuration["Supabase:Url"], UriKind.Absolute, out var url)
         && url.Scheme == "https" && !string.IsNullOrWhiteSpace(configuration["Supabase:PublishableKey"]);
     public bool SignedIn => token is not null && !signingIn;
@@ -56,7 +57,20 @@ public sealed class TruckStore(HttpClient client, IConfiguration configuration, 
     {
         if (!Configured) return;
         await js.InvokeVoidAsync("truckSession.configure", configuration["Supabase:Url"], configuration["Supabase:PublishableKey"]);
-        if (await Acquire()) await CheckMembership();
+        Username = "";
+        if (!await Acquire()) return;
+        await CheckMembership();
+        // Restore the label from the authenticated account without storing a separate username.
+        using var response = await Send(HttpMethod.Get, "auth/v1/user");
+        var account = await response.Content.ReadFromJsonAsync<Account>(Json);
+        if (account?.Id == UserId && account?.Email is string email)
+            Username = LoginName(email);
+    }
+
+    private static string LoginName(string email)
+    {
+        var name = email.Split('@', 2)[0].Trim();
+        return name.Length == 0 ? "" : char.ToUpperInvariant(name[0]) + name[1..];
     }
 
     private async Task<bool> Acquire(string? rejected = null)
@@ -66,6 +80,7 @@ public sealed class TruckStore(HttpClient client, IConfiguration configuration, 
             throw new InvalidOperationException("Could not renew your session. Check your connection and retry.");
         token = session?.Access;
         UserId = session?.UserId;
+        if (token is null) Username = "";
         return token is not null;
     }
 
@@ -92,11 +107,13 @@ public sealed class TruckStore(HttpClient client, IConfiguration configuration, 
             UserId = session.User.Id;
             await CheckMembership();
             await js.InvokeVoidAsync("truckSession.save", token, session.RefreshToken, UserId, session.ExpiresIn);
+            Username = LoginName(session.User.Email ?? username);
         }
         catch
         {
             token = null;
             UserId = null;
+            Username = "";
             throw;
         }
         finally { signingIn = false; }
@@ -107,6 +124,7 @@ public sealed class TruckStore(HttpClient client, IConfiguration configuration, 
         var id = UserId;
         token = null;
         UserId = null;
+        Username = "";
         await js.InvokeVoidAsync("truckSession.clear", id);
     }
 
@@ -255,5 +273,5 @@ public sealed class TruckStore(HttpClient client, IConfiguration configuration, 
 
     private sealed record ApiFailure(string? Code, string? Message);
     private sealed record Session(string AccessToken, string RefreshToken, int ExpiresIn, Account User);
-    private sealed record Account(Guid Id);
+    private sealed record Account(Guid Id, string? Email);
 }

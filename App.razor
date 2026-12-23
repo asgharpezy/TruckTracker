@@ -2,7 +2,10 @@
 @inject IJSRuntime JS
 @inject NavigationManager Navigation
 
-<header><strong>TruckTracker</strong></header>
+@if (restoring || restoreFailed || !Store.SignedIn)
+{
+    <header><strong>TruckTracker</strong><ThemeSwitch /></header>
+}
 @if (restoring || restoreFailed)
 {
     <main class="startup">
@@ -38,13 +41,7 @@ else if (!Store.SignedIn)
 else
 {
     <div class="shell">
-        <nav aria-label="Main">
-            <button aria-current="@(screen == Screen.Trucks ? "page" : null)" disabled="@busy" @onclick="() => Navigate(Screen.Trucks)">Trucks</button>
-            <button aria-current="@(screen == Screen.Customers ? "page" : null)" disabled="@busy" @onclick="OpenCustomers">Customers</button>
-            <button aria-current="@(screen == Screen.Trips ? "page" : null)" disabled="@busy" @onclick="OpenTrips">Trip</button>
-            <button aria-current="@(screen == Screen.Import ? "page" : null)" disabled="@busy" @onclick="() => Navigate(Screen.Import)">Import</button>
-            <button disabled="@busy" @onclick="SignOut">Sign out</button>
-        </nav>
+        <Sidebar Username="@Store.Username" Active="@screen" Busy="@busy" OnSelect="SelectScreen" OnSignOut="SignOut" />
         <main>
             @if (screen == Screen.Trucks)
             {
@@ -323,7 +320,7 @@ else
 }
 @code {
     private string username = "", password = "", message = "";
-    private enum Screen { Trucks, Customers, Trips, Import }
+    public enum Screen { Trucks, Customers, Trips, Import }
     private Screen screen;
     private bool adding, addingCustomer, busy, error;
     private string creatorFilter = "", customerCreatorFilter = "";
@@ -414,6 +411,14 @@ else
                 : ex is InvalidOperationException ? ex.Message : "Could not restore your session. Check your connection and retry.";
         }
         finally { restoring = false; }
+    }
+
+    private Task SelectScreen(Screen target)
+    {
+        if (target == Screen.Customers) return OpenCustomers();
+        if (target == Screen.Trips) return OpenTrips();
+        Navigate(target);
+        return Task.CompletedTask;
     }
 
     private void Navigate(Screen target)

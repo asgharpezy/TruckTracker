@@ -30,6 +30,8 @@ const trips = rows.slice(0,21).map((row, i) => ({
             if (url.pathname.endsWith("/token")) return route.fulfill({json: {
                 access_token: "mock", refresh_token: "refresh", expires_in: 3600, user: {id}
             }});
+            if (url.pathname.endsWith("/user")) return route.fulfill({json:{id, email:"admin@users.trucktracker.invalid"}});
+            if (url.pathname.endsWith("/logout")) return route.fulfill({status:204});
             if (url.pathname.endsWith("is_member")) return route.fulfill({json:true});
             if (url.pathname.endsWith("customers")) return route.fulfill({json:[
                 {id, owner_id, created_by:"Naz", transport_name:"Travel", customer_name:"Client", customer_number:"321"}
@@ -62,6 +64,55 @@ const trips = rows.slice(0,21).map((row, i) => ({
         await page.locator("form button").click();
         const next = page.getByRole("button",{name:"Next"});
         await next.waitFor();
+        const button = name => page.getByRole("button", {name, exact: true});
+        const sidebar = page.locator("aside");
+        const width = async () => (await sidebar.boundingBox()).width;
+        const account = page.locator(".account .nav-caption");
+        assert.equal(await account.textContent(), "Account (Admin)");
+        const theme = page.getByRole("switch", {name: "Dark mode"});
+        const palette = () => page.evaluate(() => ["html", "aside", "table", "th", "thead input", "tbody button"]
+            .map(selector => getComputedStyle(document.querySelector(selector)).backgroundColor));
+        const dark = await palette();
+        assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+        assert.equal(await page.locator("nav button svg").count(), 5);
+        assert.equal(await button("Trucks").getAttribute("aria-current"), "page");
+        assert.ok(await width() > 200);
+        await button("Collapse sidebar").click();
+        assert.ok(await width() < 100);
+        await theme.click();
+        assert.equal(await theme.getAttribute("aria-checked"), "false");
+        const light = await palette();
+        assert.ok(light.every((color, i) => color !== dark[i]));
+        await page.reload();
+        await next.waitFor();
+        assert.deepEqual(await palette(), light);
+        assert.equal(await account.textContent(), "Account (Admin)");
+        assert.ok(await width() < 100);
+        assert.equal(await theme.getAttribute("aria-checked"), "false");
+        await button("Expand sidebar").click();
+        await page.setViewportSize({width: 360, height: 800});
+        assert.ok(await width() < 100);
+        await button("Open menu").click();
+        assert.ok(await width() > 200);
+        assert.ok(await account.isVisible());
+        await page.keyboard.press("Escape");
+        assert.ok(await width() < 100);
+        await button("Open menu").click();
+        await page.mouse.click(330, 300);
+        assert.ok(await width() < 100);
+        await button("Open menu").click();
+        await button("Import").click();
+        await page.locator("#truck-file").waitFor();
+        assert.equal(await button("Import").getAttribute("aria-current"), "page");
+        assert.ok(await width() < 100);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
+        await button("Trucks").click();
+        await next.waitFor();
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
+        await page.setViewportSize({width: 1280, height: 800});
+        assert.ok(await width() > 200);
+        await theme.click();
+        assert.deepEqual(await palette(), dark);
         assert.equal(await page.locator("tbody button").count(),20);
         await next.click();
         await page.getByLabel("Edit truck TN1020").click();
@@ -76,13 +127,19 @@ const trips = rows.slice(0,21).map((row, i) => ({
         await page.getByLabel("Edit truck TN1001").waitFor();
         await page.getByText("Clear filters").click();
         await page.getByText("Page 1 of 3").waitFor();
-        await page.locator("nav button").nth(1).click();
+        await button("Customers").click();
         await page.getByLabel("Edit customer Client").click();
         await page.getByText("Edit customer",{exact:true}).waitFor();
         await page.getByRole("button",{name:"Trip", exact:true}).click();
         await next.click();
         await page.getByLabel("Edit trip T120").click();
-        await page.locator("form input").nth(8).fill("150.25");
+        const balance = page.locator("form input").nth(8);
+        await balance.fill("150.25");
+        const panelColor = () => page.locator("form.panel").evaluate(el => getComputedStyle(el).backgroundColor);
+        const darkPanel = await panelColor();
+        await theme.click();
+        assert.notEqual(await panelColor(), darkPanel);
+        assert.equal(await balance.inputValue(), "150.25");
         await page.locator("form .primary").click();
         await page.getByText("Trip updated.").waitFor();
         await page.getByText("150.25",{exact:true}).waitFor();
@@ -96,6 +153,15 @@ const trips = rows.slice(0,21).map((row, i) => ({
         for (const [i,value] of fields.entries()) await page.locator("form input").nth(i).fill(value);
         await page.locator("form .primary").click();
         await page.getByLabel("Edit trip T121").waitFor();
-        console.log("Passed 20/20/1 paging, filter reset and cross-owner editing");
+        await button("Sign out").click();
+        await page.getByLabel("Password").waitFor();
+        assert.equal(await theme.getAttribute("aria-checked"), "false");
+        assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+        await theme.click();
+        await page.reload();
+        await page.getByLabel("Password").waitFor();
+        assert.equal(await theme.getAttribute("aria-checked"), "true");
+        assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+        console.log("Passed app themes, responsive sidebar, paging, filter reset and editing");
     } finally { await browser.close(); }
 })();

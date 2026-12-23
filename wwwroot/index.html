@@ -8,6 +8,31 @@
     <title>TruckTracker</title>
     <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" href="truck.svg" type="image/svg+xml">
+    <script>
+        // Apply the saved colors before first paint, including the loading screen.
+        window.truckAppearance = (() => {
+            const key = "trucktracker.sidebar";
+            let saved = "";
+            try { saved = localStorage.getItem(key) || ""; } catch { /* Storage is optional. */ }
+            let compact = saved.startsWith("compact:");
+            let dark = !saved.endsWith(":light");
+            function applyTheme() {
+                document.documentElement.dataset.theme = dark ? "dark" : "light";
+                document.querySelector('meta[name="theme-color"]').content = dark ? "#101723" : "#ffffff";
+            }
+            function save() {
+                const value = (compact ? "compact:" : "wide:") + (dark ? "dark" : "light");
+                try { localStorage.setItem(key, value); } catch { /* Keep the in-memory selection. */ }
+            }
+            applyTheme();
+            return {
+                isDark: () => dark,
+                isCompact: () => compact,
+                toggleTheme() { dark = !dark; applyTheme(); save(); return dark; },
+                toggleSize() { compact = !compact; save(); return compact; }
+            };
+        })();
+    </script>
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>

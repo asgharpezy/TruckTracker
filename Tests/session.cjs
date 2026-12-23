@@ -48,6 +48,7 @@ async function start() {
             mode = "";
             return r.fulfill({ status: 401, json: {} });
         }
+        if (name === "user") return r.fulfill({ json: { id, email: "naz@users.trucktracker.invalid" } });
         if (name === "trucktracker_is_member") {
             if (mode === "delayed") await new Promise(resolve => setTimeout(resolve, 1500));
             return r.fulfill({ json: mode !== "denied" });
@@ -61,11 +62,12 @@ const expire = () => page.evaluate(k => {
     value.expires = 1;
     localStorage.setItem(k, JSON.stringify(value));
 }, key);
-async function login() {
-    await page.getByLabel("Username").fill("Naz");
+async function login(name = "Naz") {
+    await page.getByLabel("Username").fill(name);
     await page.getByLabel("Password").fill("test-only-password");
     await page.locator("form button").click();
     await page.locator("nav").waitFor();
+    assert.equal(await page.locator(".account .nav-caption").textContent(), "Account (" + name + ")");
 }
 (async () => {
     try {
@@ -116,6 +118,7 @@ async function login() {
         await page.goto(origin+"/#import");
         await page.locator("#truck-file").waitFor();
         assert.equal(rotations,1);
+        assert.equal(await page.locator(".account .nav-caption").textContent(), "Account (Naz)");
         assert.equal(passwords,1);
         mode = "401";
         await page.locator("nav button").nth(1).click();
@@ -136,7 +139,7 @@ async function login() {
         await page.getByLabel("Password").waitFor();
         assert.equal(await storage(),null);
         mode = "";
-        await login();
+        await login("Zaf");
         await page.locator("nav button").last().click();
         await page.getByLabel("Password").waitFor();
         assert.equal(await storage(),null);
