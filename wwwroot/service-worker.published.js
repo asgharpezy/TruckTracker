@@ -5,7 +5,7 @@ const cacheName = prefix + self.assetsManifest.version;
 const scope = self.registration.scope;
 const assets = new Map(self.assetsManifest.assets
     .filter(asset => !asset.url.endsWith(".map"))
-    .map(asset => [new URL(asset.url === "truck-files.js" ? "truck-files.js?v=2" : asset.url, scope).href, asset]));
+    .map(asset => [new URL(asset.url === "truck-files.js" ? "truck-files.js?v=3" : asset.url, scope).href, asset]));
 
 self.addEventListener("install", event => {
     event.waitUntil(caches.open(cacheName).then(cache =>

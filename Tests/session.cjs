@@ -88,7 +88,7 @@ async function login() {
                 await page.reload();
                 await page.locator("nav, .login, [role=alert]").first().waitFor();
                 assert.ok(await page.locator("nav").count(), await page.locator("body").innerText());
-                await page.locator("nav button").nth(2).click();
+                await page.getByRole("button", { name: "Import", exact: true }).click();
                 await page.locator("#truck-file").waitFor();
                 await expire();
                 await page.reload();
@@ -108,7 +108,7 @@ async function login() {
         assert.equal(await page.locator("input[type=password]").count(),0);
         await page.getByText("Customer register",{exact:true}).waitFor();
         mode = "";
-        await page.locator("nav button").nth(2).click();
+        await page.getByRole("button", { name: "Import", exact: true }).click();
         await page.locator("#truck-file").waitFor();
         await expire();
         await context.close();

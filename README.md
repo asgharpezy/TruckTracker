@@ -16,6 +16,8 @@ The online register requires Supabase connectivity. The published service worker
 
 The first worksheet must have Truck Number, Partner Name, Partner Number, Driver Number and Vehicle Type on its first row. Driver Name is optional. Exporting provides a compatible template and includes the currently filtered rows. Phone numbers export as text. Images work best with clear English column headings or lines such as `Truck number: MH 12 AB 4821`. Files are processed in the browser. Review and correct each extracted row before confirming.
 
+For photos of a screen, hold the phone level and keep all four corners of the table in view. The importer can separate a ruled table from surrounding browser controls and correct a slight tilt. If you see no rows, choose the original image or Excel file instead. Check the preview for recognition errors before saving.
+
 The same truck can have multiple drivers. Red rows match a saved or earlier imported record on truck number, partner name and number, driver name and number, and vehicle type. Comparison ignores case and separators. Two blank driver names match each other. Different vehicle types create separate records. Abbreviations such as 20F and 20 FEET are equivalent. Review green rows before selecting OK. The app checks the register again and sends new records in one request.
 
 ## GitHub Pages

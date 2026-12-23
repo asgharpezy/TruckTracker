@@ -11,6 +11,7 @@ const id = "10000000-0000-0000-0000-000000000001";
     const browser = await chromium.launch({ executablePath: process.env.CHROME });
     try {
         const page = await browser.newPage({ viewport: { width: 360, height: 800 }, serviceWorkers: "block" });
+        page.setDefaultTimeout(90000);
         page.on("pageerror", console.error);
         const batches = [];
         await page.route("**/*", route => {
@@ -20,7 +21,7 @@ const id = "10000000-0000-0000-0000-000000000001";
             if (name.startsWith("appsettings")) return route.fulfill({ json: {
                 Supabase: { Url: "https://mock.invalid", PublishableKey: "test" }
             } });
-            if (url.origin === origin) return route.continue();
+            if (url.origin === new URL(origin).origin) return route.continue();
             if (url.hostname === "mock.invalid") {
                 if (name === "token") return route.fulfill({ json: { access_token: "mock", refresh_token: "mock-refresh", expires_in: 3600, user: { id } } });
                 if (name === "trucktracker_is_member") return route.fulfill({ json: true });
@@ -40,7 +41,7 @@ const id = "10000000-0000-0000-0000-000000000001";
         await page.getByLabel("Username").fill("Naz");
         await page.getByLabel("Password").fill("mock");
         await page.getByText("Sign in", { exact: true }).last().click();
-        await page.locator("nav button").nth(2).click();
+        await page.getByRole("button", { name: "Import", exact: true }).click();
         // A non-register PNG should expose OCR text without an interop stack trace.
         const png = await page.evaluate(() => {
             const canvas = document.createElement("canvas");
@@ -59,6 +60,7 @@ const id = "10000000-0000-0000-0000-000000000001";
         await page.locator("details[open] pre").waitFor();
         assert.match(await page.locator("pre").innerText(), /DOCUMENT/i);
         assert.doesNotMatch(await page.locator("[role=alert]").innerText(), /https?:|\.js:/);
+        assert.equal(batches.length, 0);
         if (process.env.SHEETJS) {
             await page.addScriptTag({ path: process.env.SHEETJS });
             const workbook = await page.evaluate(() => {
@@ -77,18 +79,64 @@ const id = "10000000-0000-0000-0000-000000000001";
                 ["AB1234", "Demo", "0123456789", "", "1234567890", "22 FEET"]);
         }
         await page.setInputFiles("#truck-file", process.argv[2]);
-        await page.locator("main .primary").first().click();
+        // Simulate a tilted screen photo with a browser toolbar and large margins.
+        // The table covers less than half the frame height.
+        const photo = await page.locator("#truck-file").evaluate(async input => {
+            const bitmap = await createImageBitmap(input.files[0]);
+            const canvas = document.createElement("canvas");
+            canvas.width = 2020;
+            canvas.height = 1530;
+            const ctx = canvas.getContext("2d");
+            ctx.fillStyle = "#252736";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = "#efefef";
+            ctx.fillRect(50, 40, 1920, 225);
+            ctx.font = "36px Arial";
+            ctx.fillStyle = "#111";
+            ctx.fillText("Browser     |     Messages     |     TruckTracker", 110, 105);
+            ctx.translate(canvas.width / 2, canvas.height / 2);
+            ctx.rotate(2 * Math.PI / 180);
+            ctx.drawImage(bitmap, -800, -373, 1600, 747);
+            bitmap.close();
+            return canvas.toDataURL("image/jpeg", .90).split(",")[1];
+        });
+        await page.setInputFiles(".camera-picker input", {
+            name: "screen.jpg", mimeType: "image/jpeg", buffer: Buffer.from(photo, "base64")
+        });
+        await page.waitForSelector("fieldset:nth-of-type(15)", { timeout: 120000 });
+        assert.equal(await page.locator(".camera-picker input").inputValue(), "");
+        assert.equal(batches.length, 0);
+        const cameraRows = await page.locator("fieldset").evaluateAll(rows =>
+            rows.map(row => [...row.querySelectorAll("input,select")].map(field => field.value)));
+        assert.equal(cameraRows.length, 15);
+        assert.ok(cameraRows.every(([truck, partner, phone, driver, driverPhone, vehicle]) =>
+            truck && partner && /^\d{10}$/.test(phone) && driver === "" && /^\d{10}$/.test(driverPhone) && vehicle));
+        assert.doesNotMatch(await page.locator("pre").innerText(), /Browser|TruckTracker/i);
+        // Read the original file using the other input and wait for a fresh preview.
+        const cameraRow = await page.locator("fieldset").first().elementHandle();
+        await page.getByRole("button", { name: "Read file" }).click();
+        await cameraRow.waitForElementState("hidden");
         await page.waitForSelector("fieldset:nth-of-type(15)", { timeout: 120000 });
         assert.equal(await page.locator("fieldset").count(), 15);
         assert.ok(await page.locator("fieldset").evaluateAll(rows =>
             rows.every(row => row.querySelectorAll("input")[3].value === "")));
+        const fileRows = await page.locator("fieldset").evaluateAll(rows =>
+            rows.map(row => [...row.querySelectorAll("input,select")].map(field => field.value)));
+        for (let i = 0; i < fileRows.length; i++) {
+            // The two inputs should keep phone columns and vehicle types aligned.
+            for (const field of [2, 4, 5])
+                assert.ok(cameraRows[i][field] === fileRows[i][field], `Row ${i + 1}, field ${field} differs`);
+        }
+        assert.equal(batches.length, 0);
         // Use synthetic contact details for the duplicate fixture.
         const second = page.locator("fieldset").nth(1);
         for (const [i, value] of ["XX01AB0001", "Example Partner", "0000000001", "", "0000000002"].entries())
             await second.locator("input").nth(i).fill(value);
         assert.equal(await page.locator("fieldset.fresh").count(), 14);
         assert.equal(await page.locator("fieldset.duplicate").count(), 1);
-        assert.equal(await page.locator("fieldset").nth(7).locator("strong").count(), 1);
+        // Low-confidence cells vary with rasterization. The first registration
+        // has an unusual format and should always have a review warning.
+        assert.match(await page.locator("fieldset").first().locator("strong").innerText(), /truck number/i);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 360);
         const first = page.locator("fieldset input").first();
         await first.fill("XX01AB0001");
@@ -126,7 +174,7 @@ const id = "10000000-0000-0000-0000-000000000001";
         assert.equal(batches[0][1].vehicle_type, "20 FEET");
         assert.equal(batches[0][0].driver_name, "NEW DRIVER");
         assert.ok(batches[0].every(row => !row.created_by && !row.owner_id && /^(20|22) FEET$/.test(row.vehicle_type)));
-        console.log("Passed mobile preview, duplicate editing and single batch save");
+        console.log("Passed mobile screen photo, file preview, duplicate editing and single batch save");
     } finally {
         await browser.close();
     }

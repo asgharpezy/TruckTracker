@@ -280,8 +280,9 @@ else
                                    @onchange="() => Extract(cameraInput, resetInput: true)">
                         </label>
                     </div>
-                    <p>For Excel, use the register headers on the first row. For images, use a clear table or labeled fields.</p>
+                    <p>For Excel, put the headers in the first row. For photos, fill the frame with the table and include the headers. You can also choose the original image.</p>
                 </div>
+                @if (review.Count == 0) { @Status() }
                 @if (rawOcr is not null)
                 {
                     <details open="@(review.Count == 0)">
@@ -294,6 +295,10 @@ else
                     var skipped = CompareImportRows();
                     <form @onsubmit="SaveImport" @onsubmit:preventDefault>
                         <h2>Review @review.Count trucks</h2>
+                        @if (rawOcr is not null)
+                        {
+                            <p>Compare each row with the photo before saving. Check truck numbers, names and phone numbers.</p>
+                        }
                         @for (var i = 0; i < review.Count; i++)
                         {
                             var row = review[i];
@@ -312,7 +317,7 @@ else
                     </form>
                 }
             }
-            @Status()
+            @if (screen != Screen.Import || review.Count > 0) { @Status() }
         </main>
     </div>
 }
@@ -614,7 +619,7 @@ else
         if (result.Error is not null) throw new InvalidOperationException(result.Error);
         rawOcr = result.Raw;
         if (result.Rows.Length == 0)
-            throw new InvalidOperationException("No truck rows found. Check the headings or crop the image to the table.");
+            throw new InvalidOperationException("No truck rows found. Crop out the browser and keep the entire table, including the headings, or choose the original file.");
         await Load();
         foreach (var row in result.Rows)
         {
