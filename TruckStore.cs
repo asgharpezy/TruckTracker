@@ -113,6 +113,20 @@ public sealed class TruckStore(HttpClient client, IConfiguration configuration, 
     public Task<List<Truck>> Read() => ReadRows<Truck>(
         "trucktracker_trucks?select=id,owner_id,created_by,truck_number,partner_name,partner_number,driver_name,driver_number,vehicle_type&order=truck_number,id");
 
+    public Task<List<Trip>> ReadTrips() => ReadRows<Trip>(
+        "trucktracker_trips?select=*&order=trip_date.desc,trip_id");
+
+    public async Task<Trip> SaveTrip(Trip trip, Guid? id = null)
+    {
+        using var response = await Send(id.HasValue ? HttpMethod.Patch : HttpMethod.Post,
+            "rest/v1/trucktracker_trips" + (id.HasValue ? $"?id=eq.{id}" : ""),
+            new { trip.TripId, trip.TripDate, trip.Customer, trip.VehicleNumber, trip.PartnerName,
+                trip.Source, trip.Destination, trip.Advance, trip.Balance, trip.TripRate }, returnRows: true);
+        var rows = await response.Content.ReadFromJsonAsync<List<Trip>>(Json);
+        return rows?.SingleOrDefault()
+            ?? throw new InvalidOperationException("Could not save this trip. Reload the register and try again.");
+    }
+
     public Task<List<Customer>> ReadCustomers() => ReadRows<Customer>(
         "trucktracker_customers?select=id,owner_id,created_by,transport_name,customer_name,customer_number&order=customer_name,id");
 
@@ -205,6 +219,9 @@ public sealed class TruckStore(HttpClient client, IConfiguration configuration, 
                 "The database still requires Driver Name. Apply Database/002_optional_driver_name.sql in the TruckTracker Supabase SQL Editor.",
             400 when failure?.Code == "23514" =>
                 "Check that all fields are filled, distinct, and at most 160 characters.",
+            404 when path.StartsWith("rest/v1/trucktracker_trips") =>
+                "Apply Database/012_trips.sql to enable the trip register.",
+            409 when path.StartsWith("rest/v1/trucktracker_trips") => "This trip ID already exists.",
             404 when failure?.Code is "PGRST202" or "PGRST205" =>
                 "Apply Database/004_customers_and_creators.sql to enable the team register.",
             400 when !string.IsNullOrWhiteSpace(failure?.Code) =>

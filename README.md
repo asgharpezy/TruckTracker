@@ -39,6 +39,7 @@ Run the entire `Database/009_vehicle_type_duplicates.sql` after 007 or 008 to in
 Apply `Database/010_record_timestamps.sql` to store timestamps in Supabase only. Inserts and imports set both timestamps. Edits change only `updated_at`. Historical timestamps remain null when unknown.
 
 Apply `Database/011_team_editing.sql` to enable team-wide editing for both registers. The original creator stays unchanged.
+Apply `Database/012_trips.sql` after 011 to enable the Trip tab. Team members can add and edit trips. Enter a unique trip ID and enter advance, balance and trip rate separately.
 
 ## Browser sessions
 

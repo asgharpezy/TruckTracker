@@ -41,6 +41,7 @@ else
         <nav aria-label="Main">
             <button aria-current="@(screen == Screen.Trucks ? "page" : null)" disabled="@busy" @onclick="() => Navigate(Screen.Trucks)">Trucks</button>
             <button aria-current="@(screen == Screen.Customers ? "page" : null)" disabled="@busy" @onclick="OpenCustomers">Customers</button>
+            <button aria-current="@(screen == Screen.Trips ? "page" : null)" disabled="@busy" @onclick="OpenTrips">Trip</button>
             <button aria-current="@(screen == Screen.Import ? "page" : null)" disabled="@busy" @onclick="() => Navigate(Screen.Import)">Import</button>
             <button disabled="@busy" @onclick="SignOut">Sign out</button>
         </nav>
@@ -184,6 +185,87 @@ else
                     <button disabled="@busy" @onclick="OpenCustomers">Reload</button>
                 </div>
             }
+            else if (screen == Screen.Trips)
+            {
+                var matches = FilteredTrips.ToList();
+                var pages = Math.Max(1, (matches.Count + PageSize - 1) / PageSize);
+                var page = Math.Min(tripPage, pages);
+                var offset = (page - 1) * PageSize;
+                <div class="toolbar">
+                    <h1>Trip register</h1>
+                    <button class="primary" disabled="@(busy || addingTrip || editingTripId.HasValue)" @onclick="() => addingTrip = true">Add trip details</button>
+                </div>
+                @if (addingTrip || editingTripId.HasValue)
+                {
+                    <form class="panel" @onsubmit="SaveTrip" @onsubmit:preventDefault>
+                        <h2>@(editingTripId.HasValue ? "Edit trip" : "New trip")</h2>
+                        <div class="fields">
+                            @for (var i = 0; i < Trip.Labels.Count; i++)
+                            {
+                                var field = i;
+                                <label>@Trip.Labels[field]
+                                    <input required maxlength="160" type="@(field == 1 ? "date" : field >= 7 ? "number" : "text")"
+                                           step="@(field >= 7 ? "0.01" : null)"
+                                           @bind="tripDraft[field]" @bind:event="oninput">
+                                </label>
+                            }
+                        </div>
+                        <div class="actions">
+                            <button class="primary" disabled="@busy">@(editingTripId.HasValue ? "Save changes" : "Save trip")</button>
+                            <button type="button" disabled="@busy" @onclick="CloseTripDraft">Cancel</button>
+                        </div>
+                    </form>
+                }
+                <div class="table-scroll">
+                    <table>
+                        <thead>
+                            <tr>
+                                @foreach (var label in Trip.Labels) { <th scope="col">@label</th> }
+                                <th scope="col">Created By User</th>
+                                <th scope="col">Actions</th>
+                            </tr>
+                            <tr>
+                                @for (var i = 0; i < Trip.Labels.Count; i++)
+                                {
+                                    var field = i;
+                                    <td><input aria-label="@($"Filter {Trip.Labels[field]}")" placeholder="Filter"
+                                               @bind="tripFilters[field]" @bind:event="oninput" @bind:after="FirstTripPage"></td>
+                                }
+                                <td><input aria-label="Filter trip creator" placeholder="Filter"
+                                           @bind="tripCreatorFilter" @bind:event="oninput" @bind:after="FirstTripPage"></td>
+                                <td></td>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var trip in matches.Skip(offset).Take(PageSize))
+                            {
+                                <tr @key="trip.Id">
+                                    @foreach (var value in trip.Values) { <td>@value</td> }
+                                    <td>@trip.CreatedBy</td>
+                                    <td>
+                                        <button type="button" aria-label="@($"Edit trip {trip.TripId}")"
+                                                disabled="@(busy || addingTrip || editingTripId.HasValue)"
+                                                @onclick="() => EditTrip(trip)">Edit</button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <div class="toolbar footer">
+                    <span aria-live="polite">@(matches.Count == 0 ? "0 trips" : $"{offset + 1}–{Math.Min(offset + PageSize, matches.Count)} of {matches.Count} trips")</span>
+                    @if (pages > 1)
+                    {
+                        <div class="actions" role="group" aria-label="Trip pages">
+                            <button disabled="@(busy || page == 1)" @onclick="() => tripPage = page - 1">Previous</button>
+                            <span>Page @(page) of @pages</span>
+                            <button disabled="@(busy || page == pages)" @onclick="() => tripPage = page + 1">Next</button>
+                        </div>
+                    }
+                    <button @onclick="ClearTripFilters">Clear filters</button>
+                    <button disabled="@busy" @onclick="OpenTrips">Reload</button>
+                </div>
+            }
             else
             {
                 <h1>Import truck details</h1>
@@ -236,7 +318,7 @@ else
 }
 @code {
     private string username = "", password = "", message = "";
-    private enum Screen { Trucks, Customers, Import }
+    private enum Screen { Trucks, Customers, Trips, Import }
     private Screen screen;
     private bool adding, addingCustomer, busy, error;
     private string creatorFilter = "", customerCreatorFilter = "";
@@ -310,11 +392,13 @@ else
             if (!Store.SignedIn) return;
             screen = new Uri(Navigation.Uri).Fragment switch
             {
+                "#trips" => Screen.Trips,
                 "#customers" => Screen.Customers,
                 "#import" => Screen.Import,
                 _ => Screen.Trucks
             };
             await Load();
+            if (screen == Screen.Trips) trips = await Store.ReadTrips();
             if (screen == Screen.Customers) customers = await Store.ReadCustomers();
         }
         catch (Exception ex)
@@ -414,6 +498,9 @@ else
         ClearReview();
         ClearFilters();
         CloseDraft();
+        trips.Clear();
+        ClearTripFilters();
+        CloseTripDraft();
         customers.Clear();
         ClearCustomerFilters();
         CloseCustomerDraft();
